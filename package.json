@@ -1,0 +1,21 @@
+{
+  "name": "xgtr4sh-server",
+  "version": "1.0.0",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "@whiskeysockets/baileys": "github:senzystur/senzyganteng",
+    "axios": "^1.8.4",
+    "cors": "^2.8.5",
+    "express": "^5.1.0",
+    "multer": "^2.5.0",
+    "node-telegram-bot-api": "^0.66.0",
+    "pino": "^9.6.0",
+    "sharp": "^0.35.6",
+    "socket.io": "^4.7.5",
+    "ssh2": "^1.16.0",
+    "ws": "^8.21.3"
+  }
+}

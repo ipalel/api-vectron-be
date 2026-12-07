@@ -1,0 +1,56 @@
+const express = require("express");
+const routes = require("./routes");
+const rateLimiter = require("./middlewares/rateLimiter");
+const requestLogger = require("./middlewares/requestLogger");
+const logger = require("./utils/logger");
+const vpsRoutes = require("./routes/vps.routes");
+const ddosRoutes = require("./routes/ddos.routes");
+const authMiddleware = require("./middlewares/authMiddleware");
+const ratRoutes = require("./routes/rat.routes");
+const builderRoutes = require("./routes/builder.routes");
+
+const app = express();
+
+// Body Parser
+app.use(express.urlencoded({ extended: false }));
+app.use(express.json());
+
+// CORS headers
+app.use((req, res, next) => {
+  res.header("Access-Control-Allow-Origin", "*");
+  res.header("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+  res.header(
+    "Access-Control-Allow-Headers",
+    "Content-Type, Authorization, x-auth-token",
+  );
+  if (req.method === "OPTIONS") {
+    return res.sendStatus(200);
+  }
+  next();
+});
+
+// Middlewares
+app.use(requestLogger);
+app.use(rateLimiter);
+
+// API Routes
+app.use("/", routes);
+app.use("/api/ddos", ddosRoutes);
+app.use("/api/vps", authMiddleware, vpsRoutes);
+app.use("/", ratRoutes);
+app.use("/", builderRoutes);
+
+// 404 Handler
+app.use((req, res) => {
+  res.status(404).json({ error: "Endpoint not found" });
+});
+
+// Error Handler
+app.use((err, req, res, next) => {
+  logger.error("APP", `Unhandled Error: ${err.message}`);
+  res
+    .status(500)
+    .json({ error: "Internal Server Error", message: err.message });
+});
+
+module.exports = app;

@@ -1,0 +1,10 @@
+node_modules/
+builds/
+apk_work/
+java_runtime/
+logs/
+uploads/
+database/
+*.log
+.DS_Store
+.env
