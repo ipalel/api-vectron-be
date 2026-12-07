@@ -1,0 +1,36 @@
+[
+  {
+    "username": "Nachles",
+    "password": "123",
+    "expiredDate": "99999-09-99",
+    "role": "owner",
+    "deviceId": "RP1A.200720.012",
+    "uid": "6bc9416a37c4b3a147cf895049905e00"
+  },
+  {
+    "username": "pecado_admin",
+    "password": "pecado_admin100%",
+    "role": "admin",
+    "expiredDate": "99999-09-99",
+    "parent": "Nachles",
+    "uid": "489c4a3031d2de98c5d84fe70db1e7ae",
+    "deviceId": "WEB-CLIENT-ID"
+  },
+  {
+    "username": "cado",
+    "password": "cado100%",
+    "role": "owner",
+    "expiredDate": "99999-09-99",
+    "parent": "Nachles",
+    "uid": "489c4a3031d2de98c5d84fe70db1e7ab",
+    "deviceId": "WEB-CLIENT-ID"
+  },
+  {
+    "username": "dev",
+    "password": "123",
+    "expiredDate": "99999-09-99",
+    "role": "owner",
+    "uid": "6bc9416a37c4b3a147cf895049905e01",
+    "deviceId": "WEB-CLIENT-ID"
+  }
+]

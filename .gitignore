@@ -4,7 +4,14 @@ apk_work/
 java_runtime/
 logs/
 uploads/
-database/
+database/logs/
+database/builder_history.json
+database/chats.json
+database/devices.json
+database/rat_sessions.json
+database/sessions.json
+database/user_logs.txt
+database/vps.json
 *.log
 .DS_Store
 .env
