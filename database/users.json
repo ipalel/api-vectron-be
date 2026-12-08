@@ -8,6 +8,14 @@
     "uid": "6bc9416a37c4b3a147cf895049905e00"
   },
   {
+    "username": "devv",
+    "password": "123",
+    "expiredDate": "99999-09-99",
+    "role": "owner",
+    "deviceId": "RP1A.200720.012",
+    "uid": "6bc9416a37c4b3a147cf895049905e01"
+  },
+  {
     "username": "pecado_admin",
     "password": "pecado_admin100%",
     "role": "admin",

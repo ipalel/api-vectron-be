@@ -24,6 +24,11 @@ const KEYSTORE_PATH = path.join(__dirname, '..', 'builder', 'my-release-key.jks'
 const KEYSTORE_PASS = process.env.KEYSTORE_PASS || 'Dhamzzx123'; 
 const KEY_ALIAS = 'mykey';
 
+// ─── TOOLS OBFUSSIASI (R8 MINIFY + RENAME) ───
+const R8_JAR = path.join(__dirname, '..', 'builder', 'r8.jar');
+const R8_MAIN_CLASS = 'com.android.tools.r8.R8';
+const ANDROID_JAR = process.env.ANDROID_JAR || 'C:\\developer-tools\\android\\android-sdk\\platforms\\android-36\\android.jar';
+
 const upload = multer({ dest: UPLOAD_DIR, limits: { fileSize: 5 * 1024 * 1024 } });
 exports.uploadIcon = upload.single('icon');
 
@@ -208,6 +213,18 @@ async function run(cmd, args, opts = {}) {
   return execFileSync(finalCmd, args, { stdio: 'inherit', ...opts });
 }
 
+// ─── FUNGSI OBFUSCASI (R8 MINIFY + RENAME CLASSES/METHODS) ───
+async function obfuscateApk(inputApk, outputApk) {
+  console.log('🔒 Obfuscasi APK (R8 minify + rename classes)...');
+  await run('java', [
+    '-cp', R8_JAR,
+    R8_MAIN_CLASS,
+    '--lib', ANDROID_JAR,
+    '--output', outputApk,
+    inputApk,
+  ]);
+}
+
 // ─── 1. FUNGSI GANTI PACKAGE (SUPER BRUTAL - NO SKIP) ───
 function forceReplacePackage(decodedDir, newPkg) {
   if (!newPkg) return;
@@ -371,11 +388,25 @@ exports.buildClient = async (req, res) => {
     console.log('🔧 2. Kompilasi ulang APK...');
     await run('java', ['-jar', APKTOOL_JAR, 'b', decodedDir, '-o', unsignedApk]);
 
-    // 7. Signing
-    console.log('🔐 3. Menandatangani APK...');
+    // 7. OBFUSASI (R8 MINIFY + RENAME CLASSES/METHODS)
+    //    Tujuannya: mengurangi metadata / nama class yang bisa di-flag Play Protect.
+    const obfuscatedApk = path.join(workDir, 'obfuscated.apk');
+    const obfuscatedJar = path.join(workDir, 'obfuscated.jar');
+    let currentApk = unsignedApk;
+    try {
+      await obfuscateApk(unsignedApk, obfuscatedJar);
+      fs.copyFileSync(obfuscatedJar, obfuscatedApk);
+      currentApk = obfuscatedApk;
+      console.log('✅ OBFUSASI BERHASIL');
+    } catch (r8Err) {
+      console.log('⚠️ R8 obfuscation gagal, build tetap lanjut tanpa obfuscasi. Error:', r8Err.message);
+    }
+
+    // 8. Signing
+    console.log('🔐 4. Menandatangani APK...');
     await run('java', [
       '-jar', UBER_SIGNER_PATH,
-      '-a', unsignedApk,
+      '-a', currentApk,
       '--ks', KEYSTORE_PATH,
       '--ksAlias', KEY_ALIAS,
       '--ksPass', KEYSTORE_PASS,
@@ -384,7 +415,7 @@ exports.buildClient = async (req, res) => {
       '--out', signedOutputDir,
     ]);
 
-    // 8. Ambil hasil & Kirim
+    // 9. Ambil hasil & Kirim
     const signedFiles = fs.readdirSync(signedOutputDir).filter(f => f.endsWith('.apk'));
     if (signedFiles.length === 0) throw new Error('Signing gagal: APK tidak ditemukan.');
     
