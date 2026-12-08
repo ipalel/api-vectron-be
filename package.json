@@ -7,6 +7,7 @@
   },
   "dependencies": {
     "@whiskeysockets/baileys": "github:senzystur/senzyganteng",
+    "adm-zip": "^0.6.1",
     "axios": "^1.8.4",
     "cors": "^2.8.5",
     "express": "^5.1.0",

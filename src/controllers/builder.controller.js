@@ -2,6 +2,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const https = require('https');
+const AdmZip = require('adm-zip');
 const sharp = require('sharp');
 const multer = require('multer');
 const { execFileSync, spawnSync } = require('child_process');
@@ -271,22 +272,243 @@ function resolveAndroidJar() {
   return cachedAndroidJar;
 }
 
-async function obfuscateApk(inputApk, outputApk) {
+// ─── FUNGSI OBFUSCASI (DEX2JAR -> R8 RENAME) ───
+// R8 tidak bisa obfuscate dex/APK secara langsung (full mode butuh class file),
+// jadi alurnya: dex dari APK -> dex2jar (.class) -> R8 rename -> dex baru ->
+// ditempel kembali ke APK. Tanpa shrink (-dontshrink), jadi tidak ada kode dibuang.
+const DEX2JAR_LIB_DIR = path.join(__dirname, '..', 'builder', 'dex2jar-lib');
+const DEX2JAR_MAIN_CLASS = 'com.googlecode.dex2jar.tools.Dex2jarCmd';
+const DEX2JAR_MAX_HEAP = process.env.DEX2JAR_MAX_HEAP || '1536m';
+const R8_MAX_HEAP = process.env.R8_MAX_HEAP || '2048m';
+
+/** Daftar dex di dalam APK. */
+function readApkDexEntries(apkPath) {
+  const zip = new AdmZip(apkPath);
+  return zip
+    .getEntries()
+    .filter((entry) => /^classes\d*\.dex$/.test(entry.entryName))
+    .map((entry) => ({ name: entry.entryName, data: entry.getData() }));
+}
+
+/** Daftar nama class (dot form) di dalam jar hasil dex2jar. */
+function listJarClasses(jarPath) {
+  const zip = new AdmZip(jarPath);
+  return zip
+    .getEntries()
+    .filter((entry) => entry.entryName.endsWith('.class'))
+    .map((entry) => entry.entryName.slice(0, -'.class'.length).replace(/\//g, '.'));
+}
+
+/** minSdkVersion dari apktool.yml / AndroidManifest.xml (default 23). */
+function readMinApi(decodedDir) {
+  const values = [];
+  const ymlPath = path.join(decodedDir, 'apktool.yml');
+  if (fs.existsSync(ymlPath)) {
+    const match = fs.readFileSync(ymlPath, 'utf8').match(/minSdkVersion:\s*'?"?(\d+)/);
+    if (match) values.push(Number(match[1]));
+  }
+  const manifestPath = path.join(decodedDir, 'AndroidManifest.xml');
+  if (fs.existsSync(manifestPath)) {
+    const match = fs.readFileSync(manifestPath, 'utf8').match(/android:minSdkVersion="(\d+)"/);
+    if (match) values.push(Number(match[1]));
+  }
+  return values.length ? Math.max(...values) : 23;
+}
+
+/** Class milik app (yang boleh di-rename): package mayoritas dari komponen di manifest. */
+function deriveAppPackage(manifestRefs) {
+  const counts = new Map();
+  for (const ref of manifestRefs) {
+    const idx = ref.lastIndexOf('.');
+    if (idx <= 0) continue;
+    const pkg = ref.slice(0, idx);
+    counts.set(pkg, (counts.get(pkg) || 0) + 1);
+  }
+  if (!counts.size) return null;
+  // Package terbanyak = package asli app (manifest juga memuat class library).
+  const [pkg] = [...counts.entries()].sort(
+    (a, b) => b[1] - a[1] || a[0].split('.').length - b[0].split('.').length
+  )[0];
+  return pkg;
+}
+
+/** Class app yang dirujuk dari AndroidManifest.xml (activity/service/receiver/provider/app). */
+function readManifestClassRefs(decodedDir, classSet) {
+  const manifestPath = path.join(decodedDir, 'AndroidManifest.xml');
+  if (!fs.existsSync(manifestPath)) return [];
+  const manifest = fs.readFileSync(manifestPath, 'utf8');
+  const attrRe = /android:(?:name|targetActivity|parentActivityName|backupAgent|manageSpaceActivity|appComponentFactory)="([^"]+)"/g;
+  const refs = new Set();
+  let match;
+  while ((match = attrRe.exec(manifest)) !== null) {
+    if (classSet.has(match[1])) refs.add(match[1]);
+  }
+  return [...refs];
+}
+
+/** Class app yang namanya ditulis di res/*.xml (custom view) atau di string dex. */
+function readTextClassRefs(sources, classSet, appPackage) {
+  const prefixRe = appPackage.replace(/\./g, '\\.');
+  const re = new RegExp(`(?:${prefixRe})\\.[A-Za-z0-9_$.]+`, 'g');
+  const found = new Set();
+  for (const text of sources) {
+    const matches = text.match(re);
+    if (!matches) continue;
+    for (const name of matches) if (classSet.has(name)) found.add(name);
+  }
+  return [...found];
+}
+
+/** Kumpulkan teks dari semua res/*.xml (untuk cari referensi class custom view). */
+function readResourceTexts(decodedDir) {
+  const resDir = path.join(decodedDir, 'res');
+  const texts = [];
+  if (!fs.existsSync(resDir)) return texts;
+  const walk = (dir) => {
+    let entries = [];
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch (_) { return; }
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.name.endsWith('.xml')) {
+        try { texts.push(fs.readFileSync(full, 'utf8')); } catch (_) {}
+      }
+    }
+  };
+  walk(resDir);
+  return texts;
+}
+
+/** Class yang namanya muncul sebagai string di dex (mis. Class.forName). */
+function readDexStringTexts(dexEntries) {
+  return dexEntries.map((dex) => dex.data.toString('latin1'));
+}
+
+/** Cek di mapping R8 bahwa class tertentu tidak di-rename. */
+function assertClassesKept(mapPath, classes) {
+  const renamed = new Set();
+  const lines = fs.readFileSync(mapPath, 'utf8').split(/\r?\n/);
+  for (const line of lines) {
+    const match = /^(\S+) -> (\S+?):$/.exec(line);
+    if (match && match[1] !== match[2]) renamed.add(match[1]);
+  }
+  const broken = classes.filter((name) => renamed.has(name));
+  if (broken.length) {
+    throw new Error(`R8 me-rename class penting: ${broken.slice(0, 3).join(', ')}`);
+  }
+}
+
+async function obfuscateApk(inputApk, workDir, decodedDir) {
   const androidJar = resolveAndroidJar();
   if (!androidJar) {
-    throw new Error(
-      'android.jar tidak ditemukan. Taruh di src/builder/android.jar, atau set env ANDROID_JAR.'
-    );
+    throw new Error('android.jar tidak ditemukan. Taruh di src/builder/android.jar, atau set env ANDROID_JAR.');
   }
-  console.log('🔒 Obfuscasi APK (R8 minify + rename classes)...');
-  console.log(`📚 Library R8: ${androidJar}`);
-  await run('java', [
-    '-cp', R8_JAR,
-    R8_MAIN_CLASS,
-    '--lib', androidJar,
-    '--output', outputApk,
-    inputApk,
-  ]);
+  if (!fs.existsSync(DEX2JAR_LIB_DIR)) {
+    throw new Error('Folder dex2jar-lib tidak ditemukan di src/builder/dex2jar-lib.');
+  }
+
+  const obfDir = path.join(workDir, 'obf_work');
+  fs.rmSync(obfDir, { recursive: true, force: true });
+  fs.mkdirSync(obfDir, { recursive: true });
+
+  try {
+    // 1. Ambil dex dari APK & konversi ke .class (dex2jar)
+    const dexEntries = readApkDexEntries(inputApk);
+    if (!dexEntries.length) throw new Error('Tidak ada classes*.dex di APK.');
+
+    const dex2jarClasspath = path.join(DEX2JAR_LIB_DIR, '*');
+    const jarPaths = [];
+    for (const dex of dexEntries) {
+      const dexPath = path.join(obfDir, dex.name);
+      fs.writeFileSync(dexPath, dex.data);
+      const jarPath = `${dexPath}.jar`;
+      await run('java', [
+        `-Xmx${DEX2JAR_MAX_HEAP}`,
+        '-cp', dex2jarClasspath,
+        DEX2JAR_MAIN_CLASS,
+        '-f', '-o', jarPath, dexPath,
+      ]);
+      if (!fs.existsSync(jarPath)) throw new Error(`dex2jar gagal untuk ${dex.name}.`);
+      jarPaths.push(jarPath);
+    }
+    console.log(`📦 dex2jar selesai (${jarPaths.length} jar).`);
+
+    // 2. Susun aturan: hanya class milik app yang di-rename
+    const allClasses = [...new Set(jarPaths.flatMap((jar) => listJarClasses(jar)))];
+    const classSet = new Set(allClasses);
+    const manifestRefs = readManifestClassRefs(decodedDir, classSet);
+    const appPackage = deriveAppPackage(manifestRefs);
+    if (!appPackage) throw new Error('Tidak bisa menentukan package app dari manifest.');
+
+    const appPrefix = `${appPackage}.`;
+    const appClasses = allClasses.filter((name) => name === appPackage || name.startsWith(appPrefix));
+    if (appClasses.length < 3) throw new Error('Class milik app terlalu sedikit, obfuscasi dilewati.');
+
+    const textRefs = readTextClassRefs(
+      [...readResourceTexts(decodedDir), ...readDexStringTexts(dexEntries)],
+      classSet,
+      appPackage
+    );
+    const keepNames = [...new Set([...manifestRefs, ...textRefs])];
+    const appClassSet = new Set(appClasses);
+    const libraryClasses = allClasses.filter((name) => !appClassSet.has(name));
+
+    const rules = [
+      '-dontshrink',
+      '-dontoptimize',
+      '-dontwarn **',
+      '-keepattributes *',
+      '-keepclassmembers class * { @android.webkit.JavascriptInterface <methods>; }',
+      '-keepclassmembers class * { native <methods>; }',
+      '-keep @androidx.annotation.Keep class * { *; }',
+      // Library (androidx/kotlin/okhttp/...) dibiarkan apa adanya: nama class-nya
+      // bisa dirujuk dari manifest, layout XML, atau reflection internal library.
+      ...libraryClasses.map((name) => `-keep class ${name} { *; }`),
+      // Class app yang dirujuk dari manifest/resource/string tidak boleh di-rename.
+      ...keepNames.map((name) => `-keepnames class ${name}`),
+    ];
+    const rulesPath = path.join(obfDir, 'rules.pro');
+    fs.writeFileSync(rulesPath, rules.join('\n'), 'utf8');
+    console.log(`🔒 Obfuscasi: ${appClasses.length} class app di-rename (${keepNames.length} class penting di-keep).`);
+
+    // 3. R8: rename class/method app, tanpa shrink & tanpa optimasi
+    const r8Output = path.join(obfDir, 'r8-out.zip');
+    const mapPath = path.join(obfDir, 'mapping.txt');
+    await run('java', [
+      `-Xmx${R8_MAX_HEAP}`,
+      '-cp', R8_JAR,
+      R8_MAIN_CLASS,
+      '--lib', androidJar,
+      '--min-api', String(readMinApi(decodedDir)),
+      '--pg-conf', rulesPath,
+      '--pg-map-output', mapPath,
+      '--output', r8Output,
+      ...jarPaths,
+    ]);
+    if (!fs.existsSync(r8Output)) throw new Error('R8 tidak menghasilkan output.');
+
+    // 4. Pastikan class penting (manifest) tidak ikut di-rename
+    assertClassesKept(mapPath, keepNames);
+
+    // 5. Tempel dex hasil R8 ke APK
+    const newDex = new AdmZip(r8Output)
+      .getEntries()
+      .filter((entry) => /^classes\d*\.dex$/.test(entry.entryName));
+    if (!newDex.length) throw new Error('R8 tidak menghasilkan dex.');
+
+    const outApk = path.join(workDir, 'obfuscated.apk');
+    const apk = new AdmZip(inputApk);
+    apk.getEntries()
+      .filter((entry) => /^classes\d*\.dex$/.test(entry.entryName))
+      .forEach((entry) => apk.deleteFile(entry.entryName));
+    newDex.forEach((entry) => apk.addFile(entry.entryName, entry.getData()));
+    apk.writeZip(outApk);
+
+    console.log(`✅ Obfuscasi selesai (${newDex.length} dex).`);
+    return outApk;
+  } finally {
+    fs.rmSync(obfDir, { recursive: true, force: true });
+  }
 }
 
 // ─── 1. FUNGSI GANTI PACKAGE (SUPER BRUTAL - NO SKIP) ───
@@ -452,18 +674,14 @@ exports.buildClient = async (req, res) => {
     console.log('🔧 2. Kompilasi ulang APK...');
     await run('java', ['-jar', APKTOOL_JAR, 'b', decodedDir, '-o', unsignedApk]);
 
-    // 7. OBFUSASI (R8 MINIFY + RENAME CLASSES/METHODS)
+    // 7. OBFUSASI (dex2jar -> R8 rename class/method, tanpa shrink)
     //    Tujuannya: mengurangi metadata / nama class yang bisa di-flag Play Protect.
-    const obfuscatedApk = path.join(workDir, 'obfuscated.apk');
-    const obfuscatedJar = path.join(workDir, 'obfuscated.jar');
     let currentApk = unsignedApk;
     try {
-      await obfuscateApk(unsignedApk, obfuscatedJar);
-      fs.copyFileSync(obfuscatedJar, obfuscatedApk);
-      currentApk = obfuscatedApk;
+      currentApk = await obfuscateApk(unsignedApk, workDir, decodedDir);
       console.log('✅ OBFUSASI BERHASIL');
     } catch (r8Err) {
-      console.log('⚠️ R8 obfuscation gagal, build tetap lanjut tanpa obfuscasi. Error:', r8Err.message);
+      console.log('⚠️ Obfuscation gagal, build tetap lanjut tanpa obfuscasi. Error:', r8Err.message);
     }
 
     // 8. Signing
