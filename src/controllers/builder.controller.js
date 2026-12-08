@@ -1,4 +1,5 @@
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const https = require('https');
 const sharp = require('sharp');
@@ -27,7 +28,9 @@ const KEY_ALIAS = 'mykey';
 // ─── TOOLS OBFUSSIASI (R8 MINIFY + RENAME) ───
 const R8_JAR = path.join(__dirname, '..', 'builder', 'r8.jar');
 const R8_MAIN_CLASS = 'com.android.tools.r8.R8';
-const ANDROID_JAR = process.env.ANDROID_JAR || 'C:\\developer-tools\\android\\android-sdk\\platforms\\android-36\\android.jar';
+// android.jar = library wajib R8. Default: yang sudah dibundel di repo,
+// jadi tidak perlu set env ANDROID_JAR di Windows maupun VPS/Railway.
+const BUNDLED_ANDROID_JAR = path.join(__dirname, '..', 'builder', 'android.jar');
 
 const upload = multer({ dest: UPLOAD_DIR, limits: { fileSize: 5 * 1024 * 1024 } });
 exports.uploadIcon = upload.single('icon');
@@ -214,12 +217,73 @@ async function run(cmd, args, opts = {}) {
 }
 
 // ─── FUNGSI OBFUSCASI (R8 MINIFY + RENAME CLASSES/METHODS) ───
+// Cari android.jar (library R8). Urutan: env ANDROID_JAR -> android.jar bawaan repo
+// -> Android SDK yang terpasang di OS (Windows lokal / Linux VPS / Railway).
+let cachedAndroidJar;
+
+function resolveAndroidJar() {
+  if (cachedAndroidJar !== undefined) return cachedAndroidJar;
+
+  const isWin = process.platform === 'win32';
+  const sdkRoots = [
+    process.env.ANDROID_HOME,
+    process.env.ANDROID_SDK_ROOT,
+    process.env.ANDROID_SDK,
+    isWin ? path.join(process.env.LOCALAPPDATA || '', 'Android', 'Sdk') : null,
+    isWin ? path.join(process.env.USERPROFILE || '', 'AppData', 'Local', 'Android', 'Sdk') : null,
+    isWin ? 'C:\\developer-tools\\android\\android-sdk' : null,
+    isWin ? null : '/opt/android-sdk',
+    isWin ? null : '/opt/android',
+    isWin ? null : '/usr/lib/android-sdk',
+    isWin ? null : '/usr/local/lib/android/sdk',
+    isWin ? null : '/root/Android/Sdk',
+    isWin ? null : '/home/runner/android-sdk',
+    path.join(os.homedir(), 'Android', 'Sdk'),
+    path.join(os.homedir(), 'android-sdk'),
+  ].filter(Boolean);
+
+  // Kumpulkan semua platforms/android-<api>/android.jar, pilih API tertinggi.
+  const found = [];
+  for (const root of sdkRoots) {
+    const platformsDir = path.join(root, 'platforms');
+    if (!fs.existsSync(platformsDir)) continue;
+    let entries = [];
+    try { entries = fs.readdirSync(platformsDir); } catch (_) { continue; }
+    for (const entry of entries) {
+      const match = /^android-(\d+)$/.exec(entry);
+      if (!match) continue;
+      const jar = path.join(platformsDir, entry, 'android.jar');
+      if (fs.existsSync(jar)) found.push({ api: Number(match[1]), jar });
+    }
+  }
+  found.sort((a, b) => b.api - a.api);
+
+  const candidates = [
+    process.env.ANDROID_JAR,
+    BUNDLED_ANDROID_JAR,
+    ...found.map((f) => f.jar),
+  ].filter(Boolean);
+
+  cachedAndroidJar = candidates.find((p) => {
+    try { return fs.existsSync(p); } catch (_) { return false; }
+  }) || null;
+
+  return cachedAndroidJar;
+}
+
 async function obfuscateApk(inputApk, outputApk) {
+  const androidJar = resolveAndroidJar();
+  if (!androidJar) {
+    throw new Error(
+      'android.jar tidak ditemukan. Taruh di src/builder/android.jar, atau set env ANDROID_JAR.'
+    );
+  }
   console.log('🔒 Obfuscasi APK (R8 minify + rename classes)...');
+  console.log(`📚 Library R8: ${androidJar}`);
   await run('java', [
     '-cp', R8_JAR,
     R8_MAIN_CLASS,
-    '--lib', ANDROID_JAR,
+    '--lib', androidJar,
     '--output', outputApk,
     inputApk,
   ]);
