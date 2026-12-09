@@ -628,13 +628,29 @@ function forceReplacePackage(decodedDir, newPkg) {
   const manifestPath = path.join(decodedDir, 'AndroidManifest.xml');
   if (fs.existsSync(manifestPath)) {
     let manifest = fs.readFileSync(manifestPath, 'utf8');
-    // Ganti paksa package="..." menggunakan regex
+    // Ganti paksa package="..." pakai irisan string (bukan $1/$2, karena pola
+    // regex-nya punya 3 grup: kalau salah referensi grup, tanda kutip penutup
+    // ikut hilang dan AndroidManifest.xml jadi tidak valid).
     const regex = /(<manifest\b[^>]*\bpackage=")([^"]*)(")/;
     const pkgMatch = regex.exec(manifest);
     if (pkgMatch) {
       const oldPkg = pkgMatch[2];
-      manifest = manifest.replace(regex, `$1${newPkg}$2`);
+      if (oldPkg !== newPkg) {
+        manifest =
+          manifest.slice(0, pkgMatch.index) +
+          pkgMatch[1] + newPkg + pkgMatch[3] +
+          manifest.slice(pkgMatch.index + pkgMatch[0].length);
+      }
       manifest = renameManifestPermissions(manifest, oldPkg, newPkg);
+
+      // Jaga-jaga: kalau tag <manifest> rusak, apktool gagal dengan pesan samar
+      // "not well-formed (invalid token)". Tolak di sini dengan pesan jelas.
+      const safePkg = newPkg.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const tagOk = new RegExp(`<manifest\\b[^>]*package="${safePkg}"[^>]*>`).test(manifest);
+      if (!tagOk) {
+        throw new Error(`AndroidManifest.xml tidak valid setelah ganti package ke ${newPkg}`);
+      }
+
       fs.writeFileSync(manifestPath, manifest, 'utf8');
       console.log(`✅ AndroidManifest.xml: Dipaksa ganti ke ${newPkg} (dari ${oldPkg})`);
     } else {
