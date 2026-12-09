@@ -47,7 +47,28 @@ function broadcast(data) {
 }
 
 function initWebSocketServer(server) {
-  wss = new WebSocketServer({ server, path: '/ws' });
+  // JANGAN pakai opsi { server, path: '/ws' }.
+  // Sejak ws v8, WebSocketServer yang dibuat dengan { server } memasang listener
+  // 'upgrade' sendiri dan MENOLAK (HTTP 400 Bad Request) SEMUA upgrade yang
+  // path-nya bukan '/ws' — termasuk '/socket.io' milik Socket.io. Akibatnya
+  // transport websocket panel selalu gagal (banner "SERVER TERPUTUS"), padahal
+  // polling HTTP tetap 200 sehingga bug ini sulit terlihat.
+  // Jadi routing upgrade dilakukan manual: hanya '/ws' yang diambil di sini,
+  // sisanya dibiarkan ke listener upgrade milik Socket.io.
+  wss = new WebSocketServer({ noServer: true });
+
+  server.on('upgrade', (req, socket, head) => {
+    let pathname = '/';
+    try {
+      pathname = new URL(req.url, 'http://localhost').pathname;
+    } catch (_) {
+      pathname = (req.url || '').split('?')[0] || '/';
+    }
+    if (pathname !== '/ws') return;
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      wss.emit('connection', ws, req);
+    });
+  });
 
   // Inisialisasi cache obrolan di memori RAM
   getCachedChats();
