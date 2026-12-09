@@ -617,6 +617,69 @@ function injectClientServerUrl(decodedDir, serverUrl) {
   return patched;
 }
 
+// ─── 1c. PERBAIKI CEK AKSESIBILITAS SETELAH PACKAGE DIGANTI ───
+// Template aslinya di-build dengan package `com.sync.xxx`, jadi nama class
+// service-nya juga `com.sync.xxx.AppBlockerService`. Saat builder mengganti
+// package aplikasi (mis. `com.cheat.ff`), yang berubah hanya atribut
+// package="..." di AndroidManifest — nama class TIDAK ikut berubah.
+//
+// Masalah: AppBlockerService$Companion.isEnabled() menyusun nama komponen dari
+// getPackageName():
+//     pkg + "/.AppBlockerService"             -> com.cheat.ff/.AppBlockerService
+//     pkg + "/" + pkg + ".AppBlockerService"  -> com.cheat.ff/com.cheat.ff.AppBlockerService
+// Dua-duanya tidak pernah sama dengan komponen asli:
+//     com.cheat.ff/com.sync.xxx.AppBlockerService
+// Jadi aplikasi SELALU menganggap Aksesibilitas belum aktif. Alur izin berhenti
+// di langkah itu, MainBridge.connectNow() tidak pernah dipanggil, DeviceService
+// tidak jalan, dan panel tidak menampilkan perangkat sama sekali.
+//
+// Perbaikan: ganti konstanta "/.AppBlockerService" menjadi komponen asli (pakai
+// titik, sesuai isi Settings.Secure). Hanya teks pembanding yang diubah, bukan
+// logika aplikasi.
+function patchAccessibilityComponentCheck(decodedDir) {
+  if (!decodedDir || !fs.existsSync(decodedDir)) return 0;
+  const target = 'AppBlockerService$Companion.smali';
+  let patched = 0;
+
+  const walk = (dir) => {
+    let files = [];
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) files = files.concat(walk(full));
+      else if (entry.name === target) files.push(full);
+    }
+    return files;
+  };
+
+  for (const file of walk(decodedDir)) {
+    // Package class diambil dari posisi file: .../smali*/com/sync/xxx/File.smali
+    const parts = file.split(path.sep);
+    const smaliIdx = parts.findIndex((p) => /^smali(_classes\d+)?$/.test(p));
+    if (smaliIdx === -1 || smaliIdx >= parts.length - 2) continue;
+    const classPkg = parts.slice(smaliIdx + 1, parts.length - 1).join('.');
+    if (!classPkg) continue;
+
+    const correct = `/${classPkg}.AppBlockerService`;
+    const text = fs.readFileSync(file, 'utf8');
+    if (!text.includes('/.AppBlockerService')) continue;
+
+    const next = text.split('/.AppBlockerService').join(correct);
+    if (next !== text) {
+      fs.writeFileSync(file, next, 'utf8');
+      patched += 1;
+      console.log(`✅ Cek Aksesibilitas diperbaiki -> ${correct} (${path.relative(decodedDir, file)})`);
+    }
+  }
+
+  if (patched === 0) {
+    console.log('⚠️ Pola cek Aksesibilitas tidak ditemukan di smali (template mungkin berubah).');
+  }
+  return patched;
+}
+
+// Diekspor agar bisa diuji terpisah (tidak dipakai route).
+module.exports.patchAccessibilityComponentCheck = patchAccessibilityComponentCheck;
+
 // Nama class Java diawali huruf besar (MainActivity), sedangkan nama permission
 // buatan AndroidX ditulis ALL_CAPS (DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION).
 // Dipakai supaya rename package tidak menyentuh referensi class di manifest.
@@ -805,6 +868,11 @@ exports.buildClient = async (req, res) => {
 
     // 1b. Arahkan client ke server yang benar (template masih hardcode IP LAN)
     injectClientServerUrl(decodedDir, resolveClientServerUrl());
+
+    // 1c. Perbaiki cek komponen Aksesibilitas (bug bawaan template saat
+    //     package aplikasi diganti). Tanpa ini, alur izin macet dan
+    //     DeviceService tidak pernah dijalankan.
+    patchAccessibilityComponentCheck(decodedDir);
 
     // 2. Ganti Nama App
     if (appName) replaceAppName(decodedDir, appName);
