@@ -260,14 +260,20 @@ function resolveAndroidJar() {
   found.sort((a, b) => b.api - a.api);
 
   const candidates = [
-    process.env.ANDROID_JAR,
+    // android.jar bawaan repo selalu diutamakan: tidak bergantung SDK host,
+    // dan tidak bisa "nyangkut" ke path OS lain (mis. C:\... di server Linux).
     BUNDLED_ANDROID_JAR,
+    process.env.ANDROID_JAR,
     ...found.map((f) => f.jar),
   ].filter(Boolean);
 
   cachedAndroidJar = candidates.find((p) => {
     try { return fs.existsSync(p); } catch (_) { return false; }
   }) || null;
+
+  if (cachedAndroidJar) {
+    console.log(`🔒 android.jar untuk R8: ${cachedAndroidJar}`);
+  }
 
   return cachedAndroidJar;
 }
@@ -511,6 +517,37 @@ async function obfuscateApk(inputApk, workDir, decodedDir) {
   }
 }
 
+// Nama class Java diawali huruf besar (MainActivity), sedangkan nama permission
+// buatan AndroidX ditulis ALL_CAPS (DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION).
+// Dipakai supaya rename package tidak menyentuh referensi class di manifest.
+function looksLikeClassName(value) {
+  const last = String(value).split('.').pop() || '';
+  if (!/^[A-Z]/.test(last)) return false;
+  if (/^[A-Z0-9_]+$/.test(last)) return false; // ALL_CAPS -> permission, bukan class
+  return true;
+}
+
+// Permission hasil generate AndroidX masih memakai package lama
+// (mis. com.sync.xxx.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION). Kalau tidak ikut
+// diganti, manifest jadi tidak konsisten dan itu salah satu jejak repackaging.
+function renameManifestPermissions(manifest, oldPkg, newPkg) {
+  if (!oldPkg || !newPkg || oldPkg === newPkg) return manifest;
+  const prefix = `${oldPkg}.`;
+  let changed = 0;
+
+  const result = manifest.replace(/(android:(?:name|permission)=")([^"]*)(")/g, (all, before, value, after) => {
+    if (!value.startsWith(prefix)) return all;
+    if (looksLikeClassName(value)) return all;
+    changed += 1;
+    return before + newPkg + value.slice(oldPkg.length) + after;
+  });
+
+  if (changed > 0) {
+    console.log(`✅ Manifest: ${changed} nama permission ikut diganti ke ${newPkg}`);
+  }
+  return result;
+}
+
 // ─── 1. FUNGSI GANTI PACKAGE (SUPER BRUTAL - NO SKIP) ───
 function forceReplacePackage(decodedDir, newPkg) {
   if (!newPkg) return;
@@ -531,11 +568,14 @@ function forceReplacePackage(decodedDir, newPkg) {
   if (fs.existsSync(manifestPath)) {
     let manifest = fs.readFileSync(manifestPath, 'utf8');
     // Ganti paksa package="..." menggunakan regex
-    const regex = /(<manifest\b[^>]*\bpackage=")[^"]*(")/;
-    if (regex.test(manifest)) {
+    const regex = /(<manifest\b[^>]*\bpackage=")([^"]*)(")/;
+    const pkgMatch = regex.exec(manifest);
+    if (pkgMatch) {
+      const oldPkg = pkgMatch[2];
       manifest = manifest.replace(regex, `$1${newPkg}$2`);
+      manifest = renameManifestPermissions(manifest, oldPkg, newPkg);
       fs.writeFileSync(manifestPath, manifest, 'utf8');
-      console.log(`✅ AndroidManifest.xml: Dipaksa ganti ke ${newPkg}`);
+      console.log(`✅ AndroidManifest.xml: Dipaksa ganti ke ${newPkg} (dari ${oldPkg})`);
     } else {
       console.log(`❌ ERROR: Atribut package="..." tidak ketemu di Manifest!`);
     }
@@ -681,7 +721,8 @@ exports.buildClient = async (req, res) => {
       currentApk = await obfuscateApk(unsignedApk, workDir, decodedDir);
       console.log('✅ OBFUSASI BERHASIL');
     } catch (r8Err) {
-      console.log('⚠️ Obfuscation gagal, build tetap lanjut tanpa obfuscasi. Error:', r8Err.message);
+      console.log('⚠️ OBFUSCATION GAGAL — APK akan dikirim TANPA rename class (mudah dikenali scanner).');
+      console.log('   Penyebab:', r8Err.message);
     }
 
     // 8. Signing
