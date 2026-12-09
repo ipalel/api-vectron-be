@@ -5,7 +5,7 @@ const https = require('https');
 const AdmZip = require('adm-zip');
 const sharp = require('sharp');
 const multer = require('multer');
-const { execFileSync, spawnSync } = require('child_process');
+const { execFileSync, spawn, spawnSync } = require('child_process');
 const { TEMPLATE_CLIENT_FILE, BUILDER_HISTORY_FILE } = require('../config/constants');
 
 // ─── KONFIGURASI FOLDER ───
@@ -224,7 +224,36 @@ async function run(cmd, args, opts = {}) {
   if (cmd === 'java') {
     finalCmd = await ensureJava();
   }
-  return execFileSync(finalCmd, args, { stdio: 'inherit', ...opts });
+
+  // Pakai spawn (async), BUKAN execFileSync: execFileSync memblokir seluruh
+  // event loop Node, sehingga selama build server tidak bisa menjawab HTTP /
+  // socket sama sekali (Railway lalu membalas 502 karena server terlihat mati).
+  const { timeout, ...spawnOpts } = opts;
+  return new Promise((resolve, reject) => {
+    const child = spawn(finalCmd, args, { stdio: 'inherit', ...spawnOpts });
+    let killedByTimeout = false;
+    const timer = timeout
+      ? setTimeout(() => {
+          killedByTimeout = true;
+          try { child.kill('SIGKILL'); } catch (_) {}
+        }, timeout)
+      : null;
+
+    child.on('error', (err) => {
+      if (timer) clearTimeout(timer);
+      reject(err);
+    });
+    child.on('close', (code, signal) => {
+      if (timer) clearTimeout(timer);
+      if (code === 0) return resolve();
+      const reason = killedByTimeout
+        ? `timeout ${Math.round(timeout / 1000)}s`
+        : signal
+          ? `signal ${signal}`
+          : `exit ${code}`;
+      reject(new Error(`Command failed (${reason}): ${finalCmd} ${args.join(' ')}`));
+    });
+  });
 }
 
 // ─── FUNGSI OBFUSCASI (R8 MINIFY + RENAME CLASSES/METHODS) ───
@@ -296,6 +325,14 @@ const DEX2JAR_LIB_DIR = path.join(__dirname, '..', 'builder', 'dex2jar-lib');
 const DEX2JAR_MAIN_CLASS = 'com.googlecode.dex2jar.tools.Dex2jarCmd';
 const DEX2JAR_MAX_HEAP = process.env.DEX2JAR_MAX_HEAP || '1536m';
 const R8_MAX_HEAP = process.env.R8_MAX_HEAP || '2048m';
+
+// R8 (dex2jar + rename class) BERAT: butuh 1-3 menit dan RAM besar, dan di
+// container kecil sering menggantung sampai request 502. Obfuscasi juga tidak
+// membuat APK lolos Play Protect (yang dinilai izin & reputasi, bukan nama
+// class), jadi default-nya DIMATIKAN. Nyalakan dengan env ENABLE_OBFUSCATION=true.
+const OBFUSCATION_ENABLED = String(process.env.ENABLE_OBFUSCATION || '').toLowerCase() === 'true';
+const DEX2JAR_TIMEOUT_MS = Number(process.env.DEX2JAR_TIMEOUT_MS || 120000);
+const R8_TIMEOUT_MS = Number(process.env.R8_TIMEOUT_MS || 240000);
 
 /** Daftar dex di dalam APK. */
 function readApkDexEntries(apkPath) {
@@ -443,7 +480,7 @@ async function obfuscateApk(inputApk, workDir, decodedDir) {
         '-cp', dex2jarClasspath,
         DEX2JAR_MAIN_CLASS,
         '-f', '-o', jarPath, dexPath,
-      ]);
+      ], { timeout: DEX2JAR_TIMEOUT_MS });
       if (!fs.existsSync(jarPath)) throw new Error(`dex2jar gagal untuk ${dex.name}.`);
       jarPaths.push(jarPath);
     }
@@ -479,7 +516,9 @@ async function obfuscateApk(inputApk, workDir, decodedDir) {
       '-keep @androidx.annotation.Keep class * { *; }',
       // Library (androidx/kotlin/okhttp/...) dibiarkan apa adanya: nama class-nya
       // bisa dirujuk dari manifest, layout XML, atau reflection internal library.
-      ...libraryClasses.map((name) => `-keep class ${name} { *; }`),
+      // Cukup -keepnames (bukan -keep class * { *; }) supaya file aturan tidak
+      // membengkak puluhan ribu baris — itu yang bikin R8 lambat/menggantung.
+      ...libraryClasses.map((name) => `-keepnames class ${name}`),
       // Class app yang dirujuk dari manifest/resource/string tidak boleh di-rename.
       ...keepNames.map((name) => `-keepnames class ${name}`),
     ];
@@ -500,7 +539,7 @@ async function obfuscateApk(inputApk, workDir, decodedDir) {
       '--pg-map-output', mapPath,
       '--output', r8Output,
       ...jarPaths,
-    ]);
+    ], { timeout: R8_TIMEOUT_MS });
     if (!fs.existsSync(r8Output)) throw new Error('R8 tidak menghasilkan output.');
 
     // 4. Pastikan class penting (manifest) tidak ikut di-rename
@@ -794,15 +833,20 @@ exports.buildClient = async (req, res) => {
     console.log('🔧 2. Kompilasi ulang APK...');
     await run('java', ['-jar', APKTOOL_JAR, 'b', decodedDir, '-o', unsignedApk]);
 
-    // 7. OBFUSASI (dex2jar -> R8 rename class/method, tanpa shrink)
-    //    Tujuannya: mengurangi metadata / nama class yang bisa di-flag Play Protect.
+    // 7. OBFUSASI (dex2jar -> R8 rename class/method) — opsional, default MATI.
+    //    Berat (1-3 menit + RAM besar) dan tidak membuat APK lolos Play Protect,
+    //    jadi hanya dijalankan kalau ENABLE_OBFUSCATION=true.
     let currentApk = unsignedApk;
-    try {
-      currentApk = await obfuscateApk(unsignedApk, workDir, decodedDir);
-      console.log('✅ OBFUSASI BERHASIL');
-    } catch (r8Err) {
-      console.log('⚠️ OBFUSCATION GAGAL — APK akan dikirim TANPA rename class (mudah dikenali scanner).');
-      console.log('   Penyebab:', r8Err.message);
+    if (OBFUSCATION_ENABLED) {
+      try {
+        currentApk = await obfuscateApk(unsignedApk, workDir, decodedDir);
+        console.log('✅ OBFUSASI BERHASIL');
+      } catch (r8Err) {
+        console.log('⚠️ OBFUSCATION GAGAL — APK dikirim TANPA rename class.');
+        console.log('   Penyebab:', r8Err.message);
+      }
+    } else {
+      console.log('ℹ️ Obfuscation dimatikan (ENABLE_OBFUSCATION bukan "true"). Build lebih cepat & stabil.');
     }
 
     // 8. Signing
