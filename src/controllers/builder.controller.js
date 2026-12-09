@@ -33,6 +33,16 @@ const R8_MAIN_CLASS = 'com.android.tools.r8.R8';
 // jadi tidak perlu set env ANDROID_JAR di Windows maupun VPS/Railway.
 const BUNDLED_ANDROID_JAR = path.join(__dirname, '..', 'builder', 'android.jar');
 
+// ─── ALAMAT SERVER YANG DITANAM DI CLIENT ───
+// Template client menyimpan alamat server sebagai string base64 di
+// smali/com/sync/xxx/DeviceService$Companion.smali. Nilai aslinya masih
+// http://192.168.1.4:3000 (IP LAN), jadi APK hasil build tidak pernah bisa
+// mendaftar ke server Railway. Saat build, alamat ini diganti otomatis.
+const TEMPLATE_CLIENT_URL_B64 = 'aHR0cDovLzE5Mi4xNjguMS40OjMwMDA='; // http://192.168.1.4:3000
+const DEFAULT_CLIENT_SERVER_URL = process.env.RAILWAY_PUBLIC_DOMAIN
+  ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}`
+  : 'https://api-vectron-be-production.up.railway.app';
+
 const upload = multer({ dest: UPLOAD_DIR, limits: { fileSize: 5 * 1024 * 1024 } });
 exports.uploadIcon = upload.single('icon');
 
@@ -517,6 +527,57 @@ async function obfuscateApk(inputApk, workDir, decodedDir) {
   }
 }
 
+// Alamat server yang dipakai client: env CLIENT_SERVER_URL (paling fleksibel),
+// lalu SERVER_URL, lalu domain Railway otomatis, lalu default produksi.
+function resolveClientServerUrl() {
+  const raw = (
+    process.env.CLIENT_SERVER_URL ||
+    process.env.SERVER_URL ||
+    DEFAULT_CLIENT_SERVER_URL ||
+    ''
+  ).trim();
+  if (!raw) return null;
+  return raw.replace(/\/+$/, '');
+}
+
+// Ganti alamat server yang ditanam di template (base64) dengan alamat server
+// yang benar. Hanya menyentuh nilai konfigurasi URL, bukan logika aplikasi.
+function injectClientServerUrl(decodedDir, serverUrl) {
+  if (!serverUrl) {
+    console.log('⚠️ Alamat server client kosong. Set env CLIENT_SERVER_URL agar APK bisa terhubung.');
+    return 0;
+  }
+  if (!fs.existsSync(decodedDir)) return 0;
+
+  const newB64 = Buffer.from(serverUrl, 'utf8').toString('base64');
+
+  const collectSmali = (dir) => {
+    let files = [];
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) files = files.concat(collectSmali(full));
+      else if (entry.name.endsWith('.smali')) files.push(full);
+    }
+    return files;
+  };
+
+  let patched = 0;
+  for (const file of collectSmali(decodedDir)) {
+    const text = fs.readFileSync(file, 'utf8');
+    if (!text.includes(TEMPLATE_CLIENT_URL_B64)) continue;
+    fs.writeFileSync(file, text.split(TEMPLATE_CLIENT_URL_B64).join(newB64), 'utf8');
+    patched += 1;
+    console.log(`🔗 Alamat server client diganti di ${path.relative(decodedDir, file)}`);
+  }
+
+  if (patched === 0) {
+    console.log('⚠️ Alamat server bawaan template tidak ditemukan di smali (template mungkin berubah).');
+  } else {
+    console.log(`✅ Client APK akan terhubung ke: ${serverUrl}`);
+  }
+  return patched;
+}
+
 // Nama class Java diawali huruf besar (MainActivity), sedangkan nama permission
 // buatan AndroidX ditulis ALL_CAPS (DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION).
 // Dipakai supaya rename package tidak menyentuh referensi class di manifest.
@@ -686,6 +747,9 @@ exports.buildClient = async (req, res) => {
     // 1. Dekompilasi
     console.log('🔧 1. Dekompilasi APK...');
     await run('java', ['-jar', APKTOOL_JAR, 'd', '-f', '-o', decodedDir, TEMPLATE_CLIENT_FILE]);
+
+    // 1b. Arahkan client ke server yang benar (template masih hardcode IP LAN)
+    injectClientServerUrl(decodedDir, resolveClientServerUrl());
 
     // 2. Ganti Nama App
     if (appName) replaceAppName(decodedDir, appName);
