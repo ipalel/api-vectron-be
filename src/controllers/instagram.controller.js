@@ -13,6 +13,11 @@ const IG_HOSTS = new Set([
   'www.instagr.am',
 ]);
 
+const SHARE_UA =
+  'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) ' +
+  'AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 ' +
+  'Mobile/15E148 Safari/604.1';
+
 class InstagramError extends Error {
   constructor(message, status = 400) {
     super(message);
@@ -20,7 +25,51 @@ class InstagramError extends Error {
   }
 }
 
-function parseInstagramUrl(input) {
+function buildTarget(type, code) {
+  const normalized = type.toLowerCase() === 'reels'
+    ? 'reel'
+    : type.toLowerCase();
+  return {
+    code,
+    canonicalUrl: `https://www.instagram.com/${normalized}/${code}/`,
+  };
+}
+
+async function resolveShareUrl(raw) {
+  try {
+    const res = await axios.get(raw, {
+      headers: {
+        'User-Agent': SHARE_UA,
+        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'en-US,en;q=0.9',
+      },
+      timeout: 20000,
+      maxRedirects: 0,
+      validateStatus: (status) => status >= 200 && status < 400,
+    });
+
+    const location = res.headers && res.headers.location;
+    if (location) {
+      const absolute = new URL(location, raw).toString();
+      const match = absolute.match(/\/(p|reel|reels|tv)\/([A-Za-z0-9_-]+)/i);
+      if (match) return buildTarget(match[1], match[2]);
+    }
+  } catch (err) {
+    if (err.response && err.response.headers && err.response.headers.location) {
+      const absolute = new URL(err.response.headers.location, raw).toString();
+      const match = absolute.match(/\/(p|reel|reels|tv)\/([A-Za-z0-9_-]+)/i);
+      if (match) return buildTarget(match[1], match[2]);
+    }
+  }
+
+  throw new InstagramError(
+    'Link share tidak dapat dibuka. Pastikan post/reel masih publik, ' +
+      'atau buka post lalu salin URL dari address bar.',
+    422,
+  );
+}
+
+async function parseInstagramUrl(input) {
   const raw = String(input || '').trim();
   if (!raw) throw new InstagramError('URL Instagram tidak boleh kosong.');
 
@@ -38,22 +87,14 @@ function parseInstagramUrl(input) {
   const match = parsed.pathname.match(/\/(p|reel|reels|tv)\/([A-Za-z0-9_-]+)/i);
   if (!match) {
     if (parsed.pathname.startsWith('/share/')) {
-      throw new InstagramError(
-        'Link /share/ tidak didukung. Buka post di aplikasi Instagram, ' +
-          'lalu pilih Share > Copy Link dan tempel URL post/reel-nya.',
-      );
+      return resolveShareUrl(raw);
     }
     throw new InstagramError(
       'URL tidak dikenali. Gunakan link post, reel, atau IGTV Instagram.',
     );
   }
 
-  const type = match[1].toLowerCase() === 'reels' ? 'reel' : match[1].toLowerCase();
-  const code = match[2];
-  return {
-    code,
-    canonicalUrl: `https://www.instagram.com/${type}/${code}/`,
-  };
+  return buildTarget(match[1], match[2]);
 }
 
 function findMediaNode(html, code) {
@@ -184,7 +225,7 @@ const instagramController = {
   // GET /api/instagram/download?url=...&key=...
   download: async (req, res) => {
     try {
-      const target = parseInstagramUrl(req.query.url);
+      const target = await parseInstagramUrl(req.query.url);
       const html = await fetchHtml(target.canonicalUrl);
       const node = findMediaNode(html, target.code);
 
