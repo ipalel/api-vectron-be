@@ -340,7 +340,7 @@ function registerBotCallbacks(bot) {
         `• 👑 *Role*        : \`${role.toUpperCase()}\`\n` +
         `• ⏳ *Masa Aktif*  : \`${expiredDate}\`\n` +
         `━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
-        `💡 _Akun sekarang aktif dan dapat langsung login di Aplikasi X-GTR4SH._`,
+        `💡 _Akun sekarang aktif dan dapat langsung login di Aplikasi KRYPTON._`,
         successOptions
       );
     }
@@ -631,7 +631,7 @@ function registerBotCallbacks(bot) {
       const firstName = query.from.first_name || 'Admin';
 
       const caption =
-        `⚡ *X-GTR4SH SYSTEM MANAGER* ⚡\n` +
+        `⚡ *KRYPTON SYSTEM MANAGER* ⚡\n` +
         `━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
         `👋 *Selamat Datang, ${firstName}!*\n` +
         `👑 *Role:* \`SUPER OWNER / ROOT\`\n` +

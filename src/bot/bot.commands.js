@@ -28,7 +28,7 @@ function registerBotCommands(bot) {
     const firstName = msg.from.first_name || 'Admin';
 
     const caption =
-      `⚡ *X-GTR4SH SYSTEM MANAGER* ⚡\n` +
+      `⚡ *KRYPTON SYSTEM MANAGER* ⚡\n` +
       `━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
       `👋 *Selamat Datang, ${firstName}!*\n` +
       `👑 *Role:* \`SUPER OWNER / ROOT\`\n` +
