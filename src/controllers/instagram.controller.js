@@ -325,10 +325,6 @@ const instagramController = {
       res.setHeader('Cache-Control', 'private, max-age=3600');
       res.setHeader('Access-Control-Allow-Origin', '*');
 
-      if (upstream.headers['content-length']) {
-        res.setHeader('Content-Length', upstream.headers['content-length']);
-      }
-
       upstream.data.pipe(res);
       upstream.data.on('error', () => {
         if (!res.headersSent) {
