@@ -9,6 +9,22 @@ function getHeaders() {
 }
 
 /**
+ * Engine ddosapi membaca API key dari field `key` (query untuk GET, body
+ * untuk POST), bukan dari header Authorization. Request dari aplikasi juga
+ * membawa `key` milik session user; kalau diteruskan apa adanya, engine akan
+ * menganggap session key itu sebagai API key dan membalas
+ * "401 Invalid API key" / "API key is required".
+ *
+ * Karena itu key milik client dibuang lalu diganti dengan token server.
+ */
+function withEngineKey(payload) {
+  const data = { ...(payload || {}) };
+  delete data.key;
+  data.key = DDOS_SERVER_TOKEN;
+  return data;
+}
+
+/**
  * Proxy GET request ke ddosapi
  */
 const ENGINE_PATHS = {
@@ -39,7 +55,7 @@ async function forwardGet(endpoint, params) {
   try {
     const res = await axios.get(`${DDOS_SERVER_URL}${resolveEnginePath(endpoint)}`, {
       headers: getHeaders(),
-      params,
+      params: withEngineKey(params),
       timeout: 15000,
     });
     return { status: res.status, data: res.data };
@@ -56,7 +72,7 @@ async function forwardGet(endpoint, params) {
  */
 async function forwardPost(endpoint, body) {
   try {
-    const res = await axios.post(`${DDOS_SERVER_URL}${resolveEnginePath(endpoint)}`, body, {
+    const res = await axios.post(`${DDOS_SERVER_URL}${resolveEnginePath(endpoint)}`, withEngineKey(body), {
       headers: getHeaders(),
       timeout: 15000,
     });
