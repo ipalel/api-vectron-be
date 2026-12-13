@@ -221,6 +221,24 @@ function normalizeMedia(node) {
   return list.map(toMediaItem).filter(Boolean);
 }
 
+function sanitizeFileName(input, fallback) {
+  const cleaned = String(input || '')
+    .replace(/[^A-Za-z0-9._-]/g, '_')
+    .replace(/_{2,}/g, '_')
+    .replace(/^[._-]+/, '')
+    .slice(0, 80);
+  return cleaned || fallback;
+}
+
+function isAllowedMediaHost(hostname) {
+  const host = String(hostname || '').toLowerCase();
+  return (
+    IG_HOSTS.has(host) ||
+    host.endsWith('.cdninstagram.com') ||
+    host.endsWith('.fbcdn.net')
+  );
+}
+
 const instagramController = {
   // GET /api/instagram/download?url=...&key=...
   download: async (req, res) => {
@@ -258,6 +276,76 @@ const instagramController = {
           err.status && err.status < 500
             ? err.message
             : 'Gagal mengambil media Instagram. Coba lagi beberapa saat.',
+      });
+    }
+  },
+
+  // GET /api/instagram/file?url=...&filename=...&key=...
+  // Proksi media agar bisa diunduh dari browser (Web Share/unduh langsung).
+  file: async (req, res) => {
+    try {
+      const raw = String(req.query.url || '').trim();
+      let parsed;
+      try {
+        parsed = new URL(raw);
+      } catch (_) {
+        throw new InstagramError('URL media tidak valid.');
+      }
+
+      if (!/^https?:$/.test(parsed.protocol) || !isAllowedMediaHost(parsed.hostname)) {
+        throw new InstagramError('URL media tidak diizinkan.');
+      }
+
+      const ext = /\.mp4$/i.test(parsed.pathname) ? 'mp4' : 'jpg';
+      const fileName = sanitizeFileName(
+        req.query.filename,
+        `instagram_${Date.now()}.${ext}`,
+      );
+
+      const upstream = await axios.get(parsed.toString(), {
+        headers: {
+          'User-Agent': UA,
+          Referer: 'https://www.instagram.com/',
+        },
+        timeout: 60000,
+        responseType: 'stream',
+        maxRedirects: 5,
+        validateStatus: (status) => status >= 200 && status < 400,
+      });
+
+      const contentType = String(upstream.headers['content-type'] || '');
+      const safeType = /^(video|image)\//i.test(contentType)
+        ? contentType
+        : ext === 'mp4'
+          ? 'video/mp4'
+          : 'image/jpeg';
+
+      res.setHeader('Content-Type', safeType);
+      res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+      res.setHeader('Cache-Control', 'private, max-age=3600');
+      res.setHeader('Access-Control-Allow-Origin', '*');
+
+      if (upstream.headers['content-length']) {
+        res.setHeader('Content-Length', upstream.headers['content-length']);
+      }
+
+      upstream.data.pipe(res);
+      upstream.data.on('error', () => {
+        if (!res.headersSent) {
+          res.status(502).end();
+        } else {
+          res.end();
+        }
+      });
+    } catch (err) {
+      const status = err.status || 502;
+      logger.error('INSTAGRAM', `Proxy media gagal: ${err.message}`);
+      return res.status(status).json({
+        status: false,
+        message:
+          err.status && err.status < 500
+            ? err.message
+            : 'Media tidak dapat diunduh saat ini.',
       });
     }
   },
