@@ -1,5 +1,6 @@
 const axios = require('axios');
 const logger = require('../utils/logger');
+const { isPublicMediaHost } = require('../utils/urlSafety');
 
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
@@ -120,16 +121,9 @@ function buildMedia(data) {
 }
 
 function isAllowedMediaHost(hostname) {
-  const host = String(hostname || '').toLowerCase();
-  return (
-    TIKTOK_HOSTS.has(host) ||
-    host.endsWith('.tiktokcdn.com') ||
-    host.endsWith('.tiktokcdn-us.com') ||
-    host.endsWith('.tiktokcdn-eu.com') ||
-    host.endsWith('.tiktokv.com') ||
-    host === 'tikwm.com' ||
-    host === 'www.tikwm.com'
-  );
+  // CDN TikTok memakai banyak domain (tiktokcdn, akamaized, dll).
+  // Cukup tolak host privat/internal agar aman dari SSRF.
+  return isPublicMediaHost(hostname);
 }
 
 function sanitizeFileName(input, fallback) {
@@ -204,7 +198,9 @@ const tiktokController = {
       }
 
       if (!/^https?:$/.test(parsed.protocol) || !isAllowedMediaHost(parsed.hostname)) {
-        throw new TiktokError('URL media tidak diizinkan.');
+        throw new TiktokError(
+          `URL media tidak diizinkan (${parsed.hostname}).`,
+        );
       }
 
       const ext = /\.(mp4|jpe?g|png|webp)$/i.exec(parsed.pathname);

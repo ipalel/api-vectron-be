@@ -1,5 +1,6 @@
 const axios = require('axios');
 const logger = require('../utils/logger');
+const { isPublicMediaHost } = require('../utils/urlSafety');
 
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
@@ -231,12 +232,9 @@ function sanitizeFileName(input, fallback) {
 }
 
 function isAllowedMediaHost(hostname) {
-  const host = String(hostname || '').toLowerCase();
-  return (
-    IG_HOSTS.has(host) ||
-    host.endsWith('.cdninstagram.com') ||
-    host.endsWith('.fbcdn.net')
-  );
+  // CDN Instagram memakai beberapa domain (cdninstagram, fbcdn, dll).
+  // Cukup tolak host privat/internal agar aman dari SSRF.
+  return isPublicMediaHost(hostname);
 }
 
 const instagramController = {
@@ -293,7 +291,9 @@ const instagramController = {
       }
 
       if (!/^https?:$/.test(parsed.protocol) || !isAllowedMediaHost(parsed.hostname)) {
-        throw new InstagramError('URL media tidak diizinkan.');
+        throw new InstagramError(
+          `URL media tidak diizinkan (${parsed.hostname}).`,
+        );
       }
 
       const ext = /\.mp4$/i.test(parsed.pathname) ? 'mp4' : 'jpg';
