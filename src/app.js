@@ -9,6 +9,7 @@ const authMiddleware = require("./middlewares/authMiddleware");
 const ratRoutes = require("./routes/rat.routes");
 const builderRoutes = require("./routes/builder.routes");
 const instagramRoutes = require("./routes/instagram.routes");
+const tiktokRoutes = require("./routes/tiktok.routes");
 
 const app = express();
 
@@ -41,6 +42,7 @@ app.use("/api/vps", authMiddleware, vpsRoutes);
 app.use("/", ratRoutes);
 app.use("/", builderRoutes);
 app.use("/api/instagram", instagramRoutes);
+app.use("/api/tiktok", tiktokRoutes);
 
 // 404 Handler
 app.use((req, res) => {
