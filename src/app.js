@@ -11,6 +11,7 @@ const builderRoutes = require("./routes/builder.routes");
 const instagramRoutes = require("./routes/instagram.routes");
 const tiktokRoutes = require("./routes/tiktok.routes");
 const qrRoutes = require("./routes/qr.routes");
+const domainRoutes = require("./routes/domain.routes");
 
 const app = express();
 
@@ -45,6 +46,7 @@ app.use("/", builderRoutes);
 app.use("/api/instagram", instagramRoutes);
 app.use("/api/tiktok", tiktokRoutes);
 app.use("/api/qr", qrRoutes);
+app.use("/api/domain", domainRoutes);
 
 // 404 Handler
 app.use((req, res) => {
