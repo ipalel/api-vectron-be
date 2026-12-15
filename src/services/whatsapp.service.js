@@ -128,6 +128,24 @@ async function pairingWa(number, owner, attempt = 1) {
   return sock;
 }
 
+function isSocketUsable(sock) {
+  if (!sock) return false;
+  try {
+    const ws = sock.ws;
+    if (ws) {
+      if (ws.isClosed === true) return false;
+      if (ws.isOpen === false) return false;
+      if (typeof ws.readyState === 'number' && ws.readyState !== 1) return false;
+    }
+    if (sock.authState && sock.authState.creds && sock.authState.creds.registered === false) {
+      return false;
+    }
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
 async function checkActiveSessionInFolder(username) {
   const userPath = path.join(SESSION_PATH, username);
   if (!fs.existsSync(userPath)) return null;
@@ -206,5 +224,6 @@ module.exports = {
   connectSession,
   pairingWa,
   checkActiveSessionInFolder,
+  isSocketUsable,
   startUserSessions
 };

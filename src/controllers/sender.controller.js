@@ -10,10 +10,20 @@ const {
 } = require('@whiskeysockets/baileys');
 const { loadDatabase, activeKeys, getActiveCredsInFolder, getAllActiveCreds, saveUserLog } = require('../services/database.service');
 const { SESSION_PATH } = require('../config/constants');
-const { activeConnections, pairingWa } = require('../services/whatsapp.service');
+const { activeConnections, pairingWa, isSocketUsable } = require('../services/whatsapp.service');
 const logger = require('../utils/logger');
 
 const waiting = async (ms) => new Promise(resolve => setTimeout(resolve, ms));
+
+function findActiveSocket(cred) {
+  if (!cred) return null;
+  const keys = [cred.id, cred.sessionName].filter(Boolean);
+  for (const key of keys) {
+    const sock = activeConnections[key];
+    if (isSocketUsable(sock)) return sock;
+  }
+  return null;
+}
 
 // Karakter Crockford base32 (tanpa I, L, O, U) — format kode pairing WhatsApp.
 const PAIRING_ALPHABET = '123456789ABCDEFGHJKLMNPQRSTVWXYZ';
@@ -65,13 +75,25 @@ const senderController = {
 
     const username = keyInfo.username;
 
-    // 1. Ambil Private Sender milik user (struktur folder session)
-    const privateCreds = getActiveCredsInFolder(username);
-    const privateCount = privateCreds.length;
+    // 1. Ambil Private Sender milik user, tandai online hanya jika socket aktif.
+    const privateCreds = getActiveCredsInFolder(username).map(c => {
+      const online = !!findActiveSocket(c);
+      return { ...c, isOnline: online, status: online ? 'online' : 'offline' };
+    });
+    const privateCount = privateCreds.filter(c => c.isOnline).length;
 
-    // 2. Ambil Global Sender seluruh akun (struktur folder session & memori)
-    const allGlobalCreds = getAllActiveCreds();
-    const globalCount = Math.max(allGlobalCreds.length, Object.keys(activeConnections).length);
+    // 2. Ambil Global Sender seluruh akun, hanya hitung socket yang benar-benar aktif.
+    const allGlobalCreds = getAllActiveCreds().map(c => {
+      const online = !!findActiveSocket(c);
+      return { ...c, isOnline: online, status: online ? 'online' : 'offline' };
+    });
+    const onlineSockets = new Set(
+      Object.values(activeConnections).filter(isSocketUsable)
+    );
+    const globalCount = Math.max(
+      allGlobalCreds.filter(c => c.isOnline).length,
+      onlineSockets.size
+    );
 
     const count = mode === "global" ? globalCount : privateCount;
 
@@ -82,8 +104,8 @@ const senderController = {
       activeCount: count,
       privateCount: privateCount,
       globalCount: globalCount,
-      private_senders: privateCreds.map(c => ({ ...c, isOnline: true })),
-      global_senders: allGlobalCreds.map(c => ({ ...c, isOnline: true }))
+      private_senders: privateCreds,
+      global_senders: allGlobalCreds
     });
   },
 
@@ -109,12 +131,11 @@ const senderController = {
 
     // Periksa status online socket memori untuk tiap koneksi
     const enrichedConns = conns.map(c => {
-      const number = c.id;
-      const isOnline = !!activeConnections[number];
+      const isOnline = !!findActiveSocket(c);
       return {
         ...c,
         isOnline: isOnline,
-        status: isOnline ? 'online' : 'connected'
+        status: isOnline ? 'online' : 'offline'
       };
     });
 
