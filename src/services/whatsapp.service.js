@@ -45,6 +45,14 @@ async function connectSession(folderPath, sessionName, retries = 100) {
         } else if (connection === "close") {
           logger.warn('WHATSAPP', `Session '${sessionName}' closed (Status: ${statusCode || 'unknown'})`);
 
+          // Sesi yang sudah dihapus user tidak boleh dihidupkan lagi.
+          if (sock.__deleted) {
+            delete activeConnections[sessionName];
+            delete biz[sessionName];
+            resolve();
+            return;
+          }
+
           if (statusCode === 440) {
             delete activeConnections[sessionName];
             delete biz[sessionName];
@@ -97,6 +105,14 @@ async function pairingWa(number, owner, attempt = 1) {
     const { connection, lastDisconnect } = update;
 
     if (connection === "close") {
+      // Sesi sudah dihapus lewat /deleteSender: jangan reconnect/re-register.
+      if (sock.__deleted) {
+        delete activeConnections[number];
+        delete biz[number];
+        logger.info('WHATSAPP', `Deleted session '${number}' closed without reconnect`);
+        return;
+      }
+
       const isLoggedOut = lastDisconnect?.error?.output?.statusCode === DisconnectReason?.loggedOut;
       if (!isLoggedOut) {
         logger.info('WHATSAPP', `Reconnecting '${number}' (Attempt ${attempt}/5)`);

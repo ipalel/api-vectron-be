@@ -345,6 +345,8 @@ const senderController = {
 
     if (activeConnections[number]) {
       try {
+        // Tandai agar handler close tidak reconnect dan membuat sesi lagi.
+        activeConnections[number].__deleted = true;
         activeConnections[number].ws?.close();
       } catch (_) {}
       delete activeConnections[number];

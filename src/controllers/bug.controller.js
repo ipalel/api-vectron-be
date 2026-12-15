@@ -9,7 +9,8 @@ const {
   checkActiveSessionInFolder,
   isSocketUsable
 } = require('../services/whatsapp.service');
-const { sendBugPayload } = require('../payloads');
+const { sendBugPayload, SUPPORTED_PAYLOADS } = require('../payloads');
+const { BUGS } = require('../config/constants');
 const logger = require('../utils/logger');
 
 function uniqueActiveSockets() {
@@ -46,11 +47,28 @@ function targetErrorResponse(res, message, code = 'TARGET_INVALID') {
 }
 
 const bugController = {
+  // GET /listBug
+  listBug: (req, res) => {
+    const key = req.query?.key || req.body?.key;
+    if (!key || !activeKeys[key]) {
+      logger.warn('BUG', 'Bug list rejected: invalid or missing session key');
+      return res.json({
+        status: false,
+        valid: false,
+        bugs: [],
+        message: 'Session key tidak valid atau telah kadaluarsa.'
+      });
+    }
+    return res.json({ status: true, valid: true, bugs: BUGS });
+  },
+
   // GET /sendBug
   sendBug: async (req, res) => {
     try {
       const key = req.query?.key || req.body?.key;
-      const bug = req.query?.bug || req.query?.bug_id || req.query?.payload || 'hai';
+      const bug = String(
+        req.query?.bug || req.query?.bug_id || req.query?.payload || 'hai'
+      ).trim().toLowerCase();
       const target = String(req.query?.target || req.body?.target || '').trim();
 
       if (!key) {
@@ -62,6 +80,17 @@ const bugController = {
       if (!keyInfo) {
         logger.warn('BUG', `Bug request rejected: Invalid session key '${key}'`);
         return res.json({ status: false, valid: false, message: 'Session key tidak valid atau telah kadaluarsa.' });
+      }
+
+      if (!SUPPORTED_PAYLOADS.includes(bug)) {
+        logger.warn('BUG', `Bug request rejected: Unknown payload '${bug}'`);
+        return res.json({
+          status: false,
+          valid: true,
+          sended: false,
+          code: 'PAYLOAD_UNKNOWN',
+          message: `Payload '${bug}' tidak dikenal.`
+        });
       }
 
       if (!target) {
@@ -221,6 +250,12 @@ const bugController = {
               }
             }
             logger.error('BUG', `Failed to send payload '${bug}' to ${target}: ${err.message}`);
+            saveUserLog(
+              user.username,
+              'bug',
+              `Gagal Kirim: ${(bug || '').toUpperCase()}`,
+              `Target: ${target} | Sender: ${senderMode} | Error: ${err.message}`
+            );
             return false;
           }
         };
