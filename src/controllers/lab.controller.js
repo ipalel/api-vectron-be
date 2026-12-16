@@ -356,6 +356,13 @@ function sanitizeLocation(input) {
 function labCaptureMain(cfg) {
   var ID = cfg.id;
   var PERMS = cfg.perms || {};
+  var API_BASE =
+    typeof window !== 'undefined' &&
+    window.location &&
+    window.location.origin &&
+    window.location.origin !== 'null'
+      ? window.location.origin
+      : cfg.base || '';
 
   var SID = (function () {
     try {
@@ -802,7 +809,7 @@ function labCaptureMain(cfg) {
 
   function sendCapture(payload) {
     payload.sessionId = SID;
-    return fetch('/capture/' + encodeURIComponent(ID), {
+    return fetch(API_BASE + '/capture/' + encodeURIComponent(ID), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -901,7 +908,11 @@ function labCaptureMain(cfg) {
     if (document.visibilityState === 'hidden') return;
     pingBusy = true;
     fetch(
-      '/presence/' + encodeURIComponent(ID) + '/' + encodeURIComponent(SID),
+      API_BASE +
+        '/presence/' +
+        encodeURIComponent(ID) +
+        '/' +
+        encodeURIComponent(SID),
       { method: 'POST' },
     )
       .then(function (r) {
@@ -924,6 +935,7 @@ function labCaptureMain(cfg) {
   function sendLeave() {
     try {
       var url =
+        API_BASE +
         '/presence/' +
         encodeURIComponent(ID) +
         '/' +
@@ -959,8 +971,12 @@ function labCaptureMain(cfg) {
 }
 /* eslint-enable no-undef */
 
-function buildCaptureScript(link) {
-  const cfg = { id: link.id, perms: link.permissions };
+function buildCaptureScript(link, req) {
+  const cfg = {
+    id: link.id,
+    perms: link.permissions,
+    base: req ? publicBaseUrl(req) : '',
+  };
   return `(${labCaptureMain.toString()})(${JSON.stringify(cfg)});`;
 }
 
@@ -987,14 +1003,66 @@ function escapeHtml(value) {
     .replace(/>/g, '&gt;');
 }
 
-function buildIframeFallback(targetUrl, scriptContent) {
+function isEmbeddableInIframe(headers) {
+  if (!headers || typeof headers !== 'object') return true;
+  const xfo = String(headers['x-frame-options'] || '').trim().toLowerCase();
+  if (xfo) return false;
+  const csp = String(headers['content-security-policy'] || '').toLowerCase();
+  if (csp) {
+    const directives = csp.split(';');
+    for (const rawDir of directives) {
+      const dir = rawDir.trim();
+      if (!dir.startsWith('frame-ancestors')) continue;
+      const sources = dir.slice('frame-ancestors'.length).trim().split(/\s+/);
+      if (!sources.includes('*') && !sources.includes('https:')) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+function injectBaseHref(rawHtml, targetUrl) {
+  const html = String(rawHtml || '');
+  if (/<base\b/i.test(html)) return html;
+  let baseHref = '';
+  try {
+    baseHref = new URL(targetUrl).href;
+  } catch (_) {
+    return html;
+  }
+  const baseTag = `<base href="${escapeHtml(baseHref)}">`;
+  const headMatch = /<head\b[^>]*>/i.exec(html);
+  if (headMatch) {
+    const insertAt = headMatch.index + headMatch[0].length;
+    return html.slice(0, insertAt) + baseTag + html.slice(insertAt);
+  }
+  const htmlMatch = /<html\b[^>]*>/i.exec(html);
+  if (htmlMatch) {
+    const insertAt = htmlMatch.index + htmlMatch[0].length;
+    return (
+      html.slice(0, insertAt) + `<head>${baseTag}</head>` + html.slice(insertAt)
+    );
+  }
+  return baseTag + html;
+}
+
+function extractHtmlTitle(rawHtml) {
+  const match = /<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(
+    String(rawHtml || ''),
+  );
+  return match ? match[1].replace(/\s+/g, ' ').trim().slice(0, 120) : '';
+}
+
+function buildIframeFallback(targetUrl, scriptContent, pageTitle = '') {
   const safeUrl = escapeHtml(targetUrl);
+  const safeTitle = escapeHtml(pageTitle || 'Memuat halaman…');
   return `<!DOCTYPE html>
 <html lang="id">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Memuat halaman…</title>
+<title>${safeTitle}</title>
 <style>
 html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: #fff; }
 iframe { display: block; border: 0; width: 100%; height: 100%; }
@@ -1315,7 +1383,7 @@ class LabController {
         return res.status(404).type('html').send(buildNotFoundPage());
       }
 
-      const script = buildCaptureScript(link);
+      const script = buildCaptureScript(link, req);
       res.setHeader('Cache-Control', 'no-store');
       res.setHeader('Referrer-Policy', 'no-referrer');
       logger.info(
@@ -1332,6 +1400,11 @@ class LabController {
       }
 
       const target = link.appearance.displayUrl;
+      let finalUrl = target;
+      let pageTitle = '';
+      let fetchedHtml = null;
+      let allowIframe = true;
+
       try {
         const response = await axios.get(target, {
           timeout: URL_FETCH_TIMEOUT_MS,
@@ -1345,21 +1418,42 @@ class LabController {
               'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126 Mobile Safari/537.36',
           },
         });
+        if (
+          response.request &&
+          response.request.res &&
+          response.request.res.responseUrl
+        ) {
+          finalUrl = response.request.res.responseUrl;
+        }
+        allowIframe = isEmbeddableInIframe(response.headers);
         const contentType = String(response.headers['content-type'] || '');
         if (
           contentType.includes('text/html') &&
           typeof response.data === 'string' &&
           response.data.trim().length > 0
         ) {
-          return res
-            .type('html')
-            .send(injectCaptureScript(response.data, script));
+          fetchedHtml = response.data;
+          pageTitle = extractHtmlTitle(fetchedHtml);
         }
       } catch (err) {
         logger.warn('LAB', `Preview URL gagal (${target}): ${err.message}`);
       }
 
-      return res.type('html').send(buildIframeFallback(target, script));
+      if (allowIframe) {
+        return res
+          .type('html')
+          .send(buildIframeFallback(finalUrl, script, pageTitle));
+      }
+
+      if (fetchedHtml) {
+        return res
+          .type('html')
+          .send(injectCaptureScript(injectBaseHref(fetchedHtml, finalUrl), script));
+      }
+
+      return res
+        .type('html')
+        .send(buildIframeFallback(finalUrl, script, pageTitle));
     } catch (err) {
       logger.error('LAB', `renderPage error: ${err.message}`);
       return res.status(500).type('html').send(buildNotFoundPage());
