@@ -40,10 +40,14 @@ app.use(express.json());
 // CORS headers
 app.use((req, res, next) => {
   res.header("Access-Control-Allow-Origin", "*");
-  res.header("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+  res.header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
   res.header(
     "Access-Control-Allow-Headers",
-    "Content-Type, Authorization, x-auth-token",
+    "Content-Type, Authorization, x-auth-token, Range",
+  );
+  res.header(
+    "Access-Control-Expose-Headers",
+    "Accept-Ranges, Content-Length, Content-Range, Content-Type",
   );
   if (req.method === "OPTIONS") {
     return res.sendStatus(200);
