@@ -13,8 +13,25 @@ const tiktokRoutes = require("./routes/tiktok.routes");
 const qrRoutes = require("./routes/qr.routes");
 const domainRoutes = require("./routes/domain.routes");
 const animeRoutes = require("./routes/anime.routes");
+const labRoutes = require("./routes/lab.routes");
+const labPublicRoutes = require("./routes/lab.public.routes");
 
 const app = express();
+
+// Aktifkan trust proxy agar req.ip dan req.protocol akurat di balik reverse proxy (Railway/Nginx/Cloudflare).
+const trustProxyEnv = process.env.TRUST_PROXY;
+if (trustProxyEnv === "false" || trustProxyEnv === "0") {
+  app.set("trust proxy", false);
+} else if (trustProxyEnv && /^\d+$/.test(trustProxyEnv)) {
+  app.set("trust proxy", Number(trustProxyEnv));
+} else {
+  app.set("trust proxy", true);
+}
+
+// Link Lab: route publik (halaman /r/:id, capture, presence).
+// Dipasang sebelum body parser global supaya payload capture bisa memakai
+// limit 16mb tanpa menaikkan limit untuk seluruh API.
+app.use(labPublicRoutes);
 
 // Body Parser
 app.use(express.urlencoded({ extended: false }));
@@ -49,6 +66,7 @@ app.use("/api/tiktok", tiktokRoutes);
 app.use("/api/qr", qrRoutes);
 app.use("/api/domain", domainRoutes);
 app.use("/api/anime", animeRoutes);
+app.use("/api/lab", authMiddleware, labRoutes);
 
 // 404 Handler
 app.use((req, res) => {

@@ -8,6 +8,8 @@ database/logs/
 database/builder_history.json
 database/chats.json
 database/devices.json
+database/lab_captures.json
+database/lab_links.json
 database/rat_sessions.json
 database/sessions.json
 database/user_logs.txt

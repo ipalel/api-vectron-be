@@ -54,9 +54,19 @@ initWebSocketServer(server);
 initSocketIO(server);
 
 // Start Server & Bootstrap Services
-server.listen(PORT, () => {
-  logger.banner(PORT);
-  logger.info('SERVER', `HTTP & WebSocket server listening on port ${PORT}`);
+const LISTEN_PORT = Number(process.env.PORT) || PORT;
+const LISTEN_HOST = process.env.HOST ? String(process.env.HOST).trim() : undefined;
+
+const onServerListening = () => {
+  const addr = server.address();
+  const boundHost =
+    (addr && typeof addr === 'object' ? addr.address : LISTEN_HOST) || 'all interfaces';
+  const boundPort =
+    (addr && typeof addr === 'object' ? addr.port : LISTEN_PORT) || LISTEN_PORT;
+
+  logger.banner(boundPort);
+  logger.info('SERVER', `HTTP & WebSocket server listening on ${boundHost}:${boundPort}`);
+  logger.info('LAB', 'Link Lab AKTIF (/r/<id>, /api/lab/*)');
 
   // Inisialisasi WhatsApp Baileys user sessions
   startUserSessions();
@@ -65,4 +75,10 @@ server.listen(PORT, () => {
   initTelegramBot();
 
   logger.info('SERVER', 'All services initialized and ready');
-});
+};
+
+if (LISTEN_HOST) {
+  server.listen(LISTEN_PORT, LISTEN_HOST, onServerListening);
+} else {
+  server.listen(LISTEN_PORT, onServerListening);
+}
