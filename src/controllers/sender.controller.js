@@ -10,7 +10,7 @@ const {
 } = require('@whiskeysockets/baileys');
 const { loadDatabase, activeKeys, getActiveCredsInFolder, getAllActiveCreds, saveUserLog } = require('../services/database.service');
 const { SESSION_PATH } = require('../config/constants');
-const { activeConnections, pairingWa, isSocketUsable } = require('../services/whatsapp.service');
+const { activeConnections, pairingWa, isSocketUsable, ensureSessionConnected, invalidateSession } = require('../services/whatsapp.service');
 const logger = require('../utils/logger');
 
 const waiting = async (ms) => new Promise(resolve => setTimeout(resolve, ms));
@@ -67,7 +67,7 @@ function closePairingSocket(pairingKey) {
 
 const senderController = {
   // GET /getSenderStats
-  getSenderStats: (req, res) => {
+  getSenderStats: async (req, res) => {
     let key = req.query?.key || req.body?.key;
     let mode = req.query?.mode || req.body?.mode;
     const keyInfo = activeKeys[key];
@@ -75,42 +75,58 @@ const senderController = {
 
     const username = keyInfo.username;
 
-    // 1. Ambil Private Sender milik user, tandai online hanya jika socket aktif.
-    const privateCreds = getActiveCredsInFolder(username).map(c => {
-      const online = !!findActiveSocket(c);
-      return { ...c, isOnline: online, status: online ? 'online' : 'offline' };
-    });
-    const privateCount = privateCreds.filter(c => c.isOnline).length;
+    try {
+      // 1. Ambil Private Sender milik user, tandai online hanya jika socket aktif.
+      // Jika sesi tersimpan di disk tapi socket belum ada di memori, coba reconnect on-demand.
+      const privateBaseCreds = getActiveCredsInFolder(username);
+      const privateCreds = await Promise.all(privateBaseCreds.map(async c => {
+        let sock = findActiveSocket(c);
+        if (!sock) {
+          sock = await ensureSessionConnected(c.owner || username, c.id, { timeoutMs: 8000 });
+          if (!isSocketUsable(sock)) sock = findActiveSocket(c);
+        }
+        const online = isSocketUsable(sock);
+        return { ...c, isOnline: online, status: online ? 'online' : 'offline' };
+      }));
+      const privateCount = privateCreds.filter(c => c.isOnline).length;
 
-    // 2. Ambil Global Sender seluruh akun, hanya hitung socket yang benar-benar aktif.
-    const allGlobalCreds = getAllActiveCreds().map(c => {
-      const online = !!findActiveSocket(c);
-      return { ...c, isOnline: online, status: online ? 'online' : 'offline' };
-    });
-    const onlineSockets = new Set(
-      Object.values(activeConnections).filter(isSocketUsable)
-    );
-    const globalCount = Math.max(
-      allGlobalCreds.filter(c => c.isOnline).length,
-      onlineSockets.size
-    );
+      // 2. Ambil Global Sender seluruh akun, hanya hitung socket yang benar-benar aktif.
+      const allGlobalCreds = getAllActiveCreds().map(c => {
+        const online = !!findActiveSocket(c);
+        return { ...c, isOnline: online, status: online ? 'online' : 'offline' };
+      });
+      const onlineSockets = new Set(
+        Object.values(activeConnections).filter(isSocketUsable)
+      );
+      const globalCount = Math.max(
+        allGlobalCreds.filter(c => c.isOnline).length,
+        onlineSockets.size
+      );
 
-    const count = mode === "global" ? globalCount : privateCount;
+      const count = mode === "global" ? globalCount : privateCount;
 
-    return res.json({
-      valid: true,
-      status: true,
-      mode: mode || "private",
-      activeCount: count,
-      privateCount: privateCount,
-      globalCount: globalCount,
-      private_senders: privateCreds,
-      global_senders: allGlobalCreds
-    });
+      return res.json({
+        valid: true,
+        status: true,
+        mode: mode || "private",
+        activeCount: count,
+        privateCount: privateCount,
+        globalCount: globalCount,
+        private_senders: privateCreds,
+        global_senders: allGlobalCreds
+      });
+    } catch (err) {
+      logger.error('SENDER', `Gagal memuat statistik sender: ${err.message}`);
+      return res.json({
+        valid: false,
+        status: false,
+        error: 'Gagal memuat statistik sender.'
+      });
+    }
   },
 
   // GET /mySender
-  mySender: (req, res) => {
+  mySender: async (req, res) => {
     const key = req.query?.key || req.body?.key;
     const keyInfo = activeKeys[key];
     if (!keyInfo) return res.status(401).json({ valid: false, error: "Invalid session key" });
@@ -128,6 +144,16 @@ const senderController = {
     } else {
       conns = getActiveCredsInFolder(user.username);
     }
+
+    try {
+      // Reconnect on-demand untuk sender milik user sendiri yang belum punya socket aktif.
+      const ownOffline = conns.filter(c => (c.owner || user.username) === user.username && !findActiveSocket(c));
+      if (ownOffline.length > 0) {
+        await Promise.all(ownOffline.map(c =>
+          ensureSessionConnected(c.owner || user.username, c.id, { timeoutMs: 8000 })
+        ));
+      }
+    } catch (_) {}
 
     // Periksa status online socket memori untuk tiap koneksi
     const enrichedConns = conns.map(c => {
@@ -179,6 +205,20 @@ const senderController = {
 
       const baseDir = path.join(SESSION_PATH, user.username);
       const sessionDir = path.join(baseDir, number);
+      const ownerKey = `${user.username}/${number}`;
+
+      // Batalkan reconnect on-demand yang masih berjalan dan tutup socket lama
+      // untuk nomor ini supaya tidak ada dua koneksi dengan sesi yang sama.
+      invalidateSession(user.username, number);
+      const oldActive = activeConnections[number] || activeConnections[ownerKey];
+      if (oldActive) {
+        try {
+          oldActive.__deleted = true;
+          oldActive.ws?.close();
+        } catch (_) {}
+      }
+      delete activeConnections[number];
+      delete activeConnections[ownerKey];
 
       if (fs.existsSync(sessionDir)) {
         fs.rmSync(sessionDir, { recursive: true, force: true });
@@ -223,9 +263,14 @@ const senderController = {
           if (activePairingSockets.get(pairingKey) === sock) {
             activePairingSockets.delete(pairingKey);
           }
+          if (sock.__deleted) {
+            try { sock.ws?.close(); } catch (_) {}
+            return;
+          }
           // Simpan socket yang baru selesai pairing agar bisa langsung dipakai
           // untuk mengirim payload tanpa harus menunggu reconnect.
           activeConnections[number] = sock;
+          activeConnections[ownerKey] = sock;
           logger.info('SENDER', `Pairing completed for '${number}' (User: ${user.username})`);
           return;
         }
@@ -242,9 +287,18 @@ const senderController = {
             activePairingSockets.delete(pairingKey);
           }
 
-          const isLoggedOut = statusCode === DisconnectReason?.loggedOut;
+          // Sesi sudah dihapus / di-pairing ulang: jangan reconnect.
+          if (sock.__deleted) {
+            if (activeConnections[number] === sock) delete activeConnections[number];
+            if (activeConnections[ownerKey] === sock) delete activeConnections[ownerKey];
+            return;
+          }
+
+          if (activeConnections[number] === sock) delete activeConnections[number];
+          if (activeConnections[ownerKey] === sock) delete activeConnections[ownerKey];
+
+          const isLoggedOut = statusCode === DisconnectReason?.loggedOut || statusCode === 403;
           if (isLoggedOut) {
-            delete activeConnections[number];
             return;
           }
 
@@ -343,14 +397,19 @@ const senderController = {
     const targetFile = path.join(SESSION_PATH, targetUser, `${number}.json`);
     const targetFolder = path.join(SESSION_PATH, targetUser, number);
 
-    if (activeConnections[number]) {
+    const activeKey = `${targetUser}/${number}`;
+    // Batalkan reconnect on-demand yang mungkin masih berjalan untuk sesi ini.
+    invalidateSession(targetUser, number);
+    const activeSock = activeConnections[number] || activeConnections[activeKey];
+    if (activeSock) {
       try {
         // Tandai agar handler close tidak reconnect dan membuat sesi lagi.
-        activeConnections[number].__deleted = true;
-        activeConnections[number].ws?.close();
+        activeSock.__deleted = true;
+        activeSock.ws?.close();
       } catch (_) {}
-      delete activeConnections[number];
     }
+    delete activeConnections[number];
+    delete activeConnections[activeKey];
 
     if (fs.existsSync(targetFile)) {
       try { fs.unlinkSync(targetFile); } catch (_) {}

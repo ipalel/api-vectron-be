@@ -2,12 +2,14 @@ const {
   loadDatabase,
   saveDatabase,
   activeKeys,
+  getActiveCredsInFolder,
   saveUserLog
 } = require('../services/database.service');
 const {
   activeConnections,
   checkActiveSessionInFolder,
-  isSocketUsable
+  isSocketUsable,
+  ensureSessionConnected
 } = require('../services/whatsapp.service');
 const { sendBugPayload, SUPPORTED_PAYLOADS } = require('../payloads');
 const { BUGS } = require('../config/constants');
@@ -154,7 +156,23 @@ const bugController = {
         sender = pool[Math.floor(Math.random() * pool.length)];
         logger.info('BUG', `Global sender selected from pool of ${pool.length} connections (User: ${user.username})`);
       } else {
-        const privateSock = await checkActiveSessionInFolder(user.username);
+        let privateSock = await checkActiveSessionInFolder(user.username);
+        if (!isSocketUsable(privateSock)) {
+          // Sesi mungkin ada di disk tetapi socket belum/tidak lagi ada di memori:
+          // coba aktifkan ulang sebelum menolak sebagai offline.
+          const creds = getActiveCredsInFolder(user.username);
+          for (const cred of creds) {
+            const reconnected = await ensureSessionConnected(
+              cred.owner || user.username,
+              cred.id,
+              { timeoutMs: 9000 }
+            );
+            if (isSocketUsable(reconnected)) {
+              privateSock = reconnected;
+              break;
+            }
+          }
+        }
         if (!isSocketUsable(privateSock)) {
           logger.warn('BUG', `Private sender offline: No active connection for user '${user.username}'`);
           return senderOfflineResponse(
