@@ -869,18 +869,29 @@ async function SelatanArea(sock, target) {
   return 3;
 }
 
+// ---------------------------------------------------------------------------
+// EKSPOR AKTIF — hanya FORCE CLOSE (efci).
+// Semua fungsi payload lain tetap utuh di file ini sebagai arsip, tetapi
+// tidak diekspor dan tidak bisa dipanggil dari API sampai baris ekspornya
+// dibuka kembali.
+// ---------------------------------------------------------------------------
 module.exports = {
-  sendHai,
-  rorrr,
-  imagedelay,
-  ForceVideo,
-  CosmicTr4sh,
-  banngb1,
-  SelatanArea,
-  groupBanss,
-  hu2n7sh,
-  crlNezFlow,
   efci,
+
+  // =====================================================================
+  // ARSIP FUNGSI PAYLOAD — buka komentar untuk memulihkan.
+  // =====================================================================
+  // sendHai,
+  // rorrr,
+  // imagedelay,
+  // ForceVideo,
+  // CosmicTr4sh,
+  // banngb1,
+  // SelatanArea,
+  // groupBanss,
+  // hu2n7sh,
+  // crlNezFlow,
+
   // Disediakan untuk kebutuhan audit / tuning tanpa mengubah perilaku menu.
   _internal: {
     ANDRO_SCALE,

@@ -22,17 +22,23 @@ module.exports = {
   BUILDER_HISTORY_FILE: path.join(DB_DIR, "builder_history.json"),
 
   // Bugs List Definition (Single Simple Function)
+  // AKTIF: hanya FORCE CLOSE. Payload lain sengaja diarsipkan (dikomentari)
+  // di bawah supaya bisa dipulihkan kapan saja tanpa kehilangan konfigurasi.
   BUGS: [
     { bug_id: "force_close", bug_name: "FORCE CLOSE" },
-    { bug_id: "crsh", bug_name: "CRASH HOME" },
-    { bug_id: "invis", bug_name: "BLANK ANDROID" },
-    { bug_id: "bannido", bug_name: "BANNED GROUP V2", target_type: "group" },
-    { bug_id: "ban_group", bug_name: "BANNED GROUP", target_type: "group" },
-    { bug_id: "freeze", bug_name: "FREEZE HOME" },
-    { bug_id: "delay", bug_name: "DELAY HARD" },
-    { bug_id: "crash", bug_name: "CRASH NO CLICK" },
-    { bug_id: "blank", bug_name: "CRASH INVISIBLE" },
-    { bug_id: "andro", bug_name: "BLANK ANDROID V2" },
+
+    // =====================================================================
+    // ARSIP PAYLOAD — buka komentar untuk mengaktifkan kembali.
+    // =====================================================================
+    // { bug_id: "crsh", bug_name: "CRASH HOME" },
+    // { bug_id: "invis", bug_name: "BLANK ANDROID" },
+    // { bug_id: "bannido", bug_name: "BANNED GROUP V2", target_type: "group" },
+    // { bug_id: "ban_group", bug_name: "BANNED GROUP", target_type: "group" },
+    // { bug_id: "freeze", bug_name: "FREEZE HOME" },
+    // { bug_id: "delay", bug_name: "DELAY HARD" },
+    // { bug_id: "crash", bug_name: "CRASH NO CLICK" },
+    // { bug_id: "blank", bug_name: "CRASH INVISIBLE" },
+    // { bug_id: "andro", bug_name: "BLANK ANDROID V2" },
   ],
 
   // ── DDoS Server (ddosapi) ────────────────────────────────────────────
