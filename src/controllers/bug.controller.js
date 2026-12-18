@@ -247,8 +247,13 @@ const bugController = {
               }
             }
 
-            await sendBugPayload(sock, bug, targetJid);
-            logger.info('BUG', `Payload '${bug}' successfully delivered to ${targetJid} (User: ${user.username})`);
+            const result = await sendBugPayload(sock, bug, targetJid);
+            const actions = Number(result?.actions || 0);
+            const iterations = Number(result?.iterations || 0);
+            logger.info(
+              'BUG',
+              `Payload '${bug}' selesai diproses: ${actions} aksi terkirim dalam ${iterations} panggilan ke ${targetJid} (User: ${user.username})`
+            );
             return true;
           } catch (err) {
             logger.warn('BUG', `Delivery attempt error: ${err.message}`);
