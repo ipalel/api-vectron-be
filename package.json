@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "main": "index.js",
   "scripts": {
+    "prestart": "node scripts/ensure-deps.js",
     "start": "node index.js",
     "postinstall": "node scripts/patch-baileys-newsletter.js"
   },

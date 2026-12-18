@@ -4,7 +4,7 @@ const ROOT_DIR = path.resolve(__dirname, "../../");
 const DB_DIR = path.join(ROOT_DIR, "database");
 
 module.exports = {
-  PORT: process.env.PORT || 3000,
+  PORT: Number(process.env.PORT || process.env.SERVER_PORT) || 3000,
   ROOT_DIR,
   DB_DIR,
 

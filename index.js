@@ -54,7 +54,7 @@ initWebSocketServer(server);
 initSocketIO(server);
 
 // Start Server & Bootstrap Services
-const LISTEN_PORT = Number(process.env.PORT) || PORT;
+const LISTEN_PORT = Number(process.env.PORT || process.env.SERVER_PORT) || PORT;
 const LISTEN_HOST = process.env.HOST ? String(process.env.HOST).trim() : undefined;
 
 const onServerListening = () => {
