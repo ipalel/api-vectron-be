@@ -26,6 +26,7 @@ module.exports = {
   // di bawah supaya bisa dipulihkan kapan saja tanpa kehilangan konfigurasi.
   BUGS: [
     { bug_id: "force_close", bug_name: "FORCE CLOSE" },
+    { bug_id: "dellay", bug_name: "DELLAY" },
 
     // =====================================================================
     // ARSIP PAYLOAD — buka komentar untuk mengaktifkan kembali.
