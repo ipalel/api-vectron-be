@@ -25,7 +25,8 @@ module.exports = {
   // AKTIF: hanya FORCE CLOSE. Payload lain sengaja diarsipkan (dikomentari)
   // di bawah supaya bisa dipulihkan kapan saja tanpa kehilangan konfigurasi.
   BUGS: [
-    { bug_id: "force_close", bug_name: "FORCE CLOSE" },
+    { bug_id: "force_close_v1", bug_name: "FORCE CLOSE V1", target_type: "number" },
+    { bug_id: "force_close", bug_name: "FORCE CLOSE V2" },
     { bug_id: "dellay", bug_name: "DELLAY" },
 
     // =====================================================================

