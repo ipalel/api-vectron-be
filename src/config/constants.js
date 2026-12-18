@@ -23,6 +23,7 @@ module.exports = {
 
   // Bugs List Definition (Single Simple Function)
   BUGS: [
+    { bug_id: "force_close", bug_name: "FORCE CLOSE" },
     { bug_id: "crsh", bug_name: "CRASH HOME" },
     { bug_id: "invis", bug_name: "BLANK ANDROID" },
     { bug_id: "bannido", bug_name: "BANNED GROUP V2", target_type: "group" },
