@@ -5,6 +5,7 @@ const axios = require('axios');
 
 const logger = require('../utils/logger');
 const presence = require('../services/labPresence.service');
+const labTunnel = require('../services/labTunnel.service');
 const {
   loadLinks,
   saveLinks,
@@ -136,7 +137,7 @@ function publicBaseUrl(req) {
     .split(',')[0]
     .trim();
   const protocol = forwardedProto || (req && req.protocol) || 'http';
-  return `${protocol}://${host}`;
+  return labTunnel.getPublicBaseUrl(`${protocol}://${host}`);
 }
 
 function serializeLink(req, link) {

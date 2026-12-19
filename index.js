@@ -43,6 +43,7 @@ const { startUserSessions } = require('./src/services/whatsapp.service');
 const { initTelegramBot } = require('./src/bot/bot.service');
 const { initWebSocketServer } = require('./src/services/ws.service');
 const { initSocketIO } = require('./src/services/rat.service');
+const { initLabTunnel } = require('./src/services/labTunnel.service');
 
 // Create HTTP Server for Express & WebSockets
 const server = http.createServer(app);
@@ -67,6 +68,9 @@ const onServerListening = () => {
   logger.banner(boundPort);
   logger.info('SERVER', `HTTP & WebSocket server listening on ${boundHost}:${boundPort}`);
   logger.info('LAB', 'Link Lab AKTIF (/r/<id>, /api/lab/*)');
+
+  // Inisialisasi Cloudflare Tunnel jika LAB_QUICK_TUNNEL=1 atau CLOUDFLARE_TUNNEL_TOKEN diset
+  initLabTunnel(boundPort);
 
   // Inisialisasi WhatsApp Baileys user sessions
   startUserSessions();
