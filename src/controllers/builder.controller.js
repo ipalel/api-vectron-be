@@ -37,11 +37,10 @@ const BUNDLED_ANDROID_JAR = path.join(__dirname, '..', 'builder', 'android.jar')
 // Template client menyimpan alamat server sebagai string base64 di
 // smali/com/sync/xxx/DeviceService$Companion.smali. Nilai aslinya masih
 // http://192.168.1.4:3000 (IP LAN), jadi APK hasil build tidak pernah bisa
-// mendaftar ke server Railway. Saat build, alamat ini diganti otomatis.
+// mendaftar ke server. Saat build, alamat ini diganti otomatis ke host
+// backend utama yang sedang dipakai (sekarang VPS).
 const TEMPLATE_CLIENT_URL_B64 = 'aHR0cDovLzE5Mi4xNjguMS40OjMwMDA='; // http://192.168.1.4:3000
-const DEFAULT_CLIENT_SERVER_URL = process.env.RAILWAY_PUBLIC_DOMAIN
-  ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}`
-  : 'https://api-vectron-be-production.up.railway.app';
+const DEFAULT_CLIENT_SERVER_URL = 'http://205.166.98.120:5124'; // Backend utama (VPS)
 
 const upload = multer({ dest: UPLOAD_DIR, limits: { fileSize: 5 * 1024 * 1024 } });
 exports.uploadIcon = upload.single('icon');
@@ -567,7 +566,7 @@ async function obfuscateApk(inputApk, workDir, decodedDir) {
 }
 
 // Alamat server yang dipakai client: env CLIENT_SERVER_URL (paling fleksibel),
-// lalu SERVER_URL, lalu domain Railway otomatis, lalu default produksi.
+// lalu SERVER_URL, lalu default backend utama (VPS).
 function resolveClientServerUrl() {
   const raw = (
     process.env.CLIENT_SERVER_URL ||
