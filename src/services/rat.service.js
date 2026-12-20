@@ -137,12 +137,31 @@ function initSocketIO(server) {
 
     // Device status update
     socket.on('device:status', (data) => {
-      const { deviceId, status } = data;
-      if (devices[deviceId]) {
-        devices[deviceId].status = status;
-        devices[deviceId].lastSeen = new Date().toISOString();
-        broadcastToUid(devices[deviceId].uid, 'devices:update', getDeviceListForUid(devices[deviceId].uid));
+      if (!data || !data.deviceId) return;
+      const dev = devices[data.deviceId];
+      if (!dev) return;
+
+      const status = data.status;
+      // Payload device:status dari client bisa berupa objek (smsList,
+      // notifList, installedApps, flashlight, dll). Jangan menimpa field
+      // status Online/Offline dengan objek; simpan hanya field ringan.
+      if (status && typeof status === 'object' && !Array.isArray(status)) {
+        if (typeof status.battery === 'number') {
+          dev.battery = Math.round(status.battery);
+        } else if (typeof status.battery === 'string' && /^\d+$/.test(status.battery.trim())) {
+          dev.battery = parseInt(status.battery.trim(), 10);
+        }
+        if (typeof status.charging === 'boolean') dev.charging = status.charging;
+      } else if (typeof status === 'string' && status.trim()) {
+        dev.status = status.trim();
       }
+      if (dev.status !== 'Offline') dev.status = 'Online';
+      dev.lastSeen = new Date().toISOString();
+
+      // Teruskan payload status lengkap ke panel pemilik perangkat agar
+      // daftar SMS/notifikasi/status real-time tampil.
+      broadcastToUid(dev.uid, 'device:status', data);
+      broadcastToUid(dev.uid, 'devices:update', getDeviceListForUid(dev.uid));
     });
     
      // Command Response  

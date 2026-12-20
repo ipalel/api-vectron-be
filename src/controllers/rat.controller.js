@@ -1,5 +1,5 @@
 const crypto = require('crypto');
-const { devices, cameraFrames, getIO, ratEvents } = require('../services/rat.service');
+const { devices, cameraFrames, getIO, ratEvents, getDeviceListForUid, broadcastToUid } = require('../services/rat.service');
 const logger = require('../utils/logger');
 
 const ratController = {
@@ -29,6 +29,13 @@ const ratController = {
 
     const target = Object.entries(devices).find(([k, v]) => v.id === deviceId && v.uid === req.uid);
     if (!target) return res.status(403).json({ error: 'Device not found or unauthorized' });
+
+    if (command === 'getStatus') {
+      // Client tidak memiliki handler 'getStatus'; segarkan daftar perangkat
+      // untuk panel pemilik agar status terbaru langsung dikirim.
+      broadcastToUid(req.uid, 'devices:update', getDeviceListForUid(req.uid));
+      return res.json({ ok: true, command, deviceId });
+    }
 
     io.to(`device:${deviceId}`).emit('command', { command, value: value || '' });
 
