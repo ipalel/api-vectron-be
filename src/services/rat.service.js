@@ -1,4 +1,5 @@
 const { Server } = require('socket.io');
+const { EventEmitter } = require('events');
 const { DEVICES_FILE, RAT_SESSIONS_FILE } = require('../config/constants');
 const { readJsonSafe, writeJsonSafe } = require('../utils/fileManager');
 const logger = require('../utils/logger');
@@ -8,6 +9,8 @@ let io = null;
 let devices = {};
 const cameraFrames = {};
 const sessions = {}; // Shared dengan auth.controller.js
+const ratEvents = new EventEmitter();
+ratEvents.setMaxListeners(100);
 
 // ─── PERSISTENCE ─────────────────────────────────────────────────
 function loadDevices() {
@@ -230,6 +233,28 @@ function initSocketIO(server) {
       if (dev) broadcastToUid(dev.uid, 'device:files', data);
     });
 
+    // Gallery
+    socket.on('device:gallery', (data) => {
+      if (!data || !data.deviceId) return;
+      const dev = devices[data.deviceId];
+      if (dev) {
+        broadcastToUid(dev.uid, 'device:gallery', data);
+      }
+      ratEvents.emit('device:gallery', data);
+    });
+
+    // File data (downloadFile response, tidak membawa deviceId)
+    socket.on('device:filedata', (data) => {
+      if (!data) return;
+      const devEntry = Object.entries(devices).find(([id, d]) => d.socketId === socket.id);
+      const deviceId = devEntry ? devEntry[0] : null;
+      const normalized = deviceId ? { ...data, deviceId } : data;
+      if (devEntry) {
+        broadcastToUid(devEntry[1].uid, 'device:filedata', normalized);
+      }
+      ratEvents.emit('device:filedata', normalized);
+    });
+
     // Disconnect
     socket.on('disconnect', () => {
       for (const id in devices) {
@@ -259,6 +284,7 @@ module.exports = {
   devices,
   cameraFrames,
   sessions,
+  ratEvents,
   saveRatSession,
   deleteRatSession,
   getDeviceListForUid,

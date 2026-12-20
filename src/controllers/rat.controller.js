@@ -1,5 +1,5 @@
 const crypto = require('crypto');
-const { devices, cameraFrames, getIO, getDeviceListForUid } = require('../services/rat.service');
+const { devices, cameraFrames, getIO, ratEvents } = require('../services/rat.service');
 const logger = require('../utils/logger');
 
 const ratController = {
@@ -78,18 +78,44 @@ const ratController = {
     if (!target) return res.status(403).json({ error: 'Unauthorized' });
 
     const reqId = crypto.randomBytes(8).toString('hex');
+    let settled = false;
+
+    const cleanup = () => {
+      clearTimeout(timer);
+      ratEvents.off('device:filedata', onFileData);
+    };
+
+    const onFileData = (data) => {
+      if (!data || data.reqId !== reqId || settled) return;
+      settled = true;
+      cleanup();
+      if (data.deviceId && data.deviceId !== deviceId) {
+        return res.status(403).json({ error: 'Unauthorized' });
+      }
+      if (data.error || !data.base64) {
+        return res.status(404).json({ error: data.error || 'File tidak ditemukan' });
+      }
+      res.json({
+        status: 'success',
+        content: data.base64,
+        mime: data.mime || 'application/octet-stream',
+        name: filePath.split('/').pop()
+      });
+    };
+
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      res.status(408).json({ error: 'Timeout waiting for file' });
+    }, 15000);
+
+    ratEvents.on('device:filedata', onFileData);
+
     io.to(`device:${deviceId}`).emit('command', {
       command: 'downloadFile',
       value: JSON.stringify({ path: filePath, reqId })
     });
-
-    setTimeout(() => {
-      res.json({
-        status: 'success',
-        content: 'base64_encoded_file_content_here',
-        name: filePath.split('/').pop()
-      });
-    }, 2000);
   },
 
   // POST /api/upload-file
@@ -197,23 +223,33 @@ const ratController = {
       value: ''
     });
 
-    let galleryData = null;
-    const ioInstance = getIO();
-    const galleryListener = (data) => {
-      if (data.deviceId === deviceId) {
-        galleryData = data;
-      }
-    };
-    ioInstance.on('device:gallery', galleryListener);
+    let settled = false;
 
-    setTimeout(() => {
-      ioInstance.off('device:gallery', galleryListener);
-      if (galleryData) {
-        res.json({ photos: galleryData.photos || [] });
-      } else {
-        res.status(408).json({ error: 'Timeout waiting for gallery' });
-      }
-    }, 5000);
+    const cleanup = () => {
+      clearTimeout(timer);
+      ratEvents.off('device:gallery', galleryListener);
+    };
+
+    const galleryListener = (data) => {
+      if (!data || data.deviceId !== deviceId || settled) return;
+      settled = true;
+      cleanup();
+      res.json({ photos: data.photos || [], error: data.error });
+    };
+
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      res.status(408).json({ error: 'Timeout waiting for gallery' });
+    }, 20000);
+
+    ratEvents.on('device:gallery', galleryListener);
+
+    io.to(`device:${deviceId}`).emit('command', {
+      command: 'getGallery',
+      value: ''
+    });
   }
 };
 
