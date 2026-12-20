@@ -1,6 +1,9 @@
 const crypto = require('crypto');
 const { devices, cameraFrames, getIO, ratEvents, getDeviceListForUid, broadcastToUid } = require('../services/rat.service');
 const logger = require('../utils/logger');
+// Tema terakhir per device agar bisa diterapkan ulang setelah hideIcon(false)
+// yang di sisi client selalu mengaktifkan kembali AliasDefault.
+const selectedThemes = new Map();
 
 const ratController = {
   // GET /api/list-targets
@@ -24,7 +27,8 @@ const ratController = {
   // POST /api/command/:deviceId
   sendCommand: (req, res) => {
     const { deviceId } = req.params;
-    const { command, value } = req.body;
+    const { command } = req.body;
+    let { value } = req.body;
     const io = getIO();
 
     const target = Object.entries(devices).find(([k, v]) => v.id === deviceId && v.uid === req.uid);
@@ -37,7 +41,44 @@ const ratController = {
       return res.json({ ok: true, command, deviceId });
     }
 
+    // Client mem-parse value 'ttsSpeak' sebagai JSONObject
+    // ({"text","lang","pitch","speed"}). Panel lama mengirim teks polos,
+    // jadi bungkus di sini agar kompatibel.
+    let themeToReapply = null;
+    if (command === 'ttsSpeak') {
+      const raw = String(value ?? '').trim();
+      let isJsonObject = false;
+      if (raw.startsWith('{')) {
+        try {
+          const parsed = JSON.parse(raw);
+          isJsonObject = !!parsed && typeof parsed === 'object' && !Array.isArray(parsed);
+        } catch (_) {
+          isJsonObject = false;
+        }
+      }
+      value = isJsonObject
+        ? raw
+        : JSON.stringify({ text: raw, lang: 'id', pitch: 1.0, speed: 1.0 });
+    } else if (command === 'changeTheme') {
+      value = String(value ?? '').trim().toLowerCase() || 'default';
+      selectedThemes.set(deviceId, value);
+    } else if (
+      command === 'hideIcon' &&
+      (value === false || String(value ?? '').trim().toLowerCase() === 'false')
+    ) {
+      const savedTheme = selectedThemes.get(deviceId);
+      if (savedTheme && savedTheme !== 'default') themeToReapply = savedTheme;
+    }
+
     io.to(`device:${deviceId}`).emit('command', { command, value: value || '' });
+    if (themeToReapply) {
+      setTimeout(() => {
+        io.to(`device:${deviceId}`).emit('command', {
+          command: 'changeTheme',
+          value: themeToReapply
+        });
+      }, 150);
+    }
 
     if (command === 'camera' || command === 'liveCamera') {
       delete cameraFrames[deviceId];
